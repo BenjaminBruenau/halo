@@ -1,0 +1,63 @@
+# Smoke test: Gemma 4 E4B, attention and MLP LoRA on UltraChat 200K, one GPU. Halo has no dense Gemma 4 recipe.
+# The settings follow examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml and examples/sft/qwen3/qwen3-4b-ultrachat-lora.yaml.
+# E4B keeps its stock chat template (agent-docs/models/gemma4.md, "Training chat template").
+# Launch from the checkout root:
+#   whitehalo launch sft competition/rtsafe/configs/smoke-gemma4-e4b-ultrachat-lora.yaml --gpus <ada> -- --max_steps=10
+
+# --- Model ---
+model_name_or_path: google/gemma-4-E4B-it
+
+# --- Dataset ---
+dataset:
+- HuggingFaceH4/ultrachat_200k@train_sft
+conversation_field: messages
+test_size: 0.01
+
+# --- Attention & kernels ---
+attn_implementation: sdpa   # global_head_dim=512: Halo forces mem-efficient SDPA, sliding layers run FlexAttention
+packing: true
+max_length: 4096
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+# Batch 1: under packing a batch of 4 merges into one 16k-token row, and Gemma 4's 262k-token vocabulary then needs
+# a 16 GiB logits tensor (Halo applies Liger's plain cross entropy to gemma4_text, not the fused linear one).
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 32
+
+# --- Output ---
+output_dir: checkpoints/smoke-gemma4-e4b-ultrachat-lora
+eval_strategy: "no"
+save_strategy: "no"
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 4
+remove_unused_columns: false
+
+# --- Tokens & chat template ---
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>

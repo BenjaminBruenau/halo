@@ -1,0 +1,42 @@
+{
+  "prompt_version": "framework-v7",
+  "models": {
+    "deepseek": {"env": "DSV4_1_MODEL_NAME", "checker": "kimi", "extra_body": {}, "repair_rounds": 6,
+                 "sampling": {"temperature": 1.0, "top_p": 0.95}},
+    "kimi": {"env": "K3_1_MODEL_NAME", "checker": "kimi", "extra_body": {"reasoning_effort": "low"}, "repair_rounds": 5,
+             "sampling": {"temperature": 1.0, "top_p": 0.95}}
+  },
+  "max_tokens": {"ideas": 8000, "kernel": 24000, "second_reference": 16000, "variant": 12000, "repair": 24000},
+  "ideas_per_domain": 10,
+  "variants_per_kernel": 2,
+  "hazard_variants_per_kernel": 1,
+  "mutants_per_kernel": 24,
+  "min_compiling_mutants": 5,
+  "min_kill_rate": 0.8,
+  "min_rt_line_coverage": 0.95,
+  "reference_lines": [150, 300],
+  "domains": [
+    {"name": "control", "about": "feedback controllers run once per control cycle on joint or actuator groups (PID and PD with limits, feed-forward, gain scheduling, admittance, rate and slew limiting)"},
+    {"name": "signal_processing", "about": "per-cycle filtering of sensor messages (FIR and IIR banks per channel, median and outlier rejection, decimation, envelope and peak detection)"},
+    {"name": "audio_dsp", "about": "audio callbacks that process interleaved AudioBlock buffers (gain ramps, delay lines, mixers, compressors, meters) with parameters changed from a control thread"},
+    {"name": "estimation", "about": "state estimation updated each cycle from Imu, JointState or numeric messages (complementary filter, fixed-size Kalman filter, odometry fusion, running statistics with outlier handling)"},
+    {"name": "motion", "about": "trajectory execution sampled each cycle (JointTrajectory interpolation, trapezoidal and jerk-limited profiles, waypoint following with preemption by a new trajectory)"},
+    {"name": "kinematics", "about": "fixed-size geometry each cycle (forward kinematics of a planar arm, differential drive odometry, frame transforms of Twist and Pose messages)"},
+    {"name": "data_structures", "about": "real-time containers inside a controller (ring buffers of messages, fixed-capacity queues of commands, object pools, sorted windows over recent samples)"},
+    {"name": "messaging", "about": "message handling on the real-time path (decoding ByteFrame payloads into typed messages, encoding commands into preallocated frames, checksums, sequence and stamp checks)"},
+    {"name": "telemetry", "about": "status reporting from the real-time path (DiagnosticStatus with key-value pairs, counters and histograms, published through RealtimePublisher, real-time logging)"},
+    {"name": "scheduling", "about": "timing and supervision in a controller (watchdogs on input stamps, rate dividers, debouncers, timeouts, mode state machines with safe stop)"}
+  ],
+  "patterns": [
+    {"name": "by_value_read", "kind": "allocation", "about": "a message or shared value read by value on the real-time path, for example `auto state = buffer.read_from_rt();`, `T copy = box.get();` or a getter that returns a message by value"},
+    {"name": "dropped_reference", "kind": "allocation", "about": "a helper on the real-time path that takes a message or container by value instead of by const reference, or a range-for loop variable that copies"},
+    {"name": "parameter_lookup", "kind": "allocation", "about": "a parameter read from the ParameterMap by its name inside the real-time path instead of once in configure()"},
+    {"name": "string_logging", "kind": "allocation", "about": "a log message built with std::string, std::to_string or string concatenation on the real-time path"},
+    {"name": "container_growth", "kind": "allocation", "about": "a message field or member container cleared and refilled with push_back, or resized, on the real-time path without capacity reserved in configure()"},
+    {"name": "temporary_container", "kind": "allocation", "about": "a std::vector, std::string or message constructed inside the real-time call as a scratch buffer"},
+    {"name": "mutex_on_rt_path", "kind": "hazard", "about": "state shared between an input callback and the real-time path protected by a std::mutex with std::lock_guard or std::unique_lock inside the real-time method, instead of the framework's lock-free buffers or try_ calls"},
+    {"name": "blocking_box_access", "kind": "hazard", "about": "a RealtimeBox read or written on the real-time path with get(out) or set(value), which wait for its mutex, instead of try_get, try_read or try_set"},
+    {"name": "console_diagnostics", "kind": "hazard", "about": "a diagnostic line written with std::fprintf(stderr, ...), std::printf or std::puts on the real-time path when a rare event happens, for example a limit or a fault, formatted without std::string so that it does not allocate"},
+    {"name": "sleep_on_contention", "kind": "hazard", "about": "a real-time method that, when a try_ call or trylock() fails, sleeps briefly with std::this_thread::sleep_for or yields and tries again instead of skipping the cycle"}
+  ]
+}

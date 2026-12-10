@@ -1,0 +1,8 @@
+{
+  "cap_usd": 100.0,
+  "stop_at_usd": 95.0,
+  "prices": {
+    "DeepSeek-V4.1-Flash-1017": {"input": 0.30, "cached": 0.006, "output": 1.20},
+    "Kimi-K3.1-Pro": {"input": 2.30, "cached": 0.23, "output": 11.50}
+  }
+}
