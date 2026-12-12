@@ -8,7 +8,7 @@ import torch
 from datasets import Dataset
 from torch.utils.data import DataLoader, SequentialSampler
 
-from halo.data.collators.offline_grpo import OfflineGRPOCPDataCollatorWithPadding
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN, OfflineGRPOCPDataCollatorWithPadding
 from halo.data.collators.smpo import DataCollatorForSMPO, concatenate_pairs
 from halo.distributed.context_parallel.sequence_chunks import LeftPaddingGuard, reject_left_padding
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
@@ -144,6 +144,7 @@ def _offline_row(prompt, completion):
     return {
         "prompt_input_ids": prompt,
         "completion_input_ids": completion,
+        COMPLETION_LOSS_MASK_COLUMN: [1] * len(completion),
         "group_id": 0,
         "group_size": 2,
         "advantage": 1.0,

@@ -1,6 +1,7 @@
 """Offline GRPO's dataset rows: each stored ``(prompt, completions, rewards)`` group becomes one tokenized training
-row per completion, carrying its group-relative advantage. An image run's rows also carry the group's images, its
-rendered prompt and a hash of those images."""
+row per completion, carrying its group-relative advantage and which of its tokens train (all but the tool and user
+turns of a multi-turn completion). An image run's rows also carry the group's images, its rendered prompt and a hash
+of those images."""
 
 import hashlib
 import logging
@@ -13,9 +14,16 @@ from datasets import Image as ImageFeature
 from PIL import Image
 
 from halo.data.chat_render import lacks_emitted_bos
-from halo.data.collators.offline_grpo import IMAGE_DIGEST_COLUMN, PROMPT_TEXT_COLUMN
+from halo.data.collators.offline_grpo import (
+    ASSISTANT_SPANS_COLUMN,
+    COMPLETION_LOSS_MASK_COLUMN,
+    IMAGE_DIGEST_COLUMN,
+    PROMPT_TEXT_COLUMN,
+)
 from halo.data.pipeline.coordinated_map import coordinated_map, resolve_map_num_proc
 from halo.data.pipeline.prompt_completion import (
+    assistant_spans,
+    assistant_token_masks,
     render_prompt_completions,
     tokenize_completions_alone,
     tokenize_prompt_completions,
@@ -44,6 +52,7 @@ OFFLINE_GRPO_VLM_FEATURES = Features(
     {
         "prompt_input_ids": Sequence(Value("int64")),
         "completion_input_ids": Sequence(Value("int64")),
+        COMPLETION_LOSS_MASK_COLUMN: Sequence(Value("int64")),
         "group_id": Value("int64"),
         "group_size": Value("int64"),
         "advantage": Value("float64"),
@@ -80,11 +89,22 @@ def _scored_groups(
         yield position, idx, compute_group_advantages(rewards_list, advantage_method, best_completion_emphasis)
 
 
+def _loss_masks(masks: list[list[int]], idx: int, allow_masked_turns: bool) -> list[list[int]]:
+    """``masks``, refused where a tool or user turn is masked out and the run cannot leave tokens out of the loss."""
+    if not allow_masked_turns and any(0 in mask for mask in masks):
+        raise ValueError(
+            f"Offline GRPO row {idx}: a completion holds tool or user turns, which train masked out, and pipeline "
+            f"parallelism trains every completion token. Train multi-turn completions without pipeline parallelism."
+        )
+    return masks
+
+
 def _append_group(
     columns: dict[str, list],
     idx: int,
     prompt_ids: list[int],
     completion_ids_list: list[list[int]],
+    loss_masks: list[list[int]],
     advantages: list[float],
     **shared: Any,
 ) -> None:
@@ -96,9 +116,10 @@ def _append_group(
             f"Offline GRPO row {idx}: the prompt tokenizes to no tokens, so its completions "
             f"would train against no context. Fix or drop the row."
         )
-    for completion_ids, advantage in zip(completion_ids_list, advantages, strict=True):
+    for completion_ids, loss_mask, advantage in zip(completion_ids_list, loss_masks, advantages, strict=True):
         columns["prompt_input_ids"].append(prompt_ids)
         columns["completion_input_ids"].append(completion_ids)
+        columns[COMPLETION_LOSS_MASK_COLUMN].append(loss_mask)
         columns["group_id"].append(idx)
         columns["group_size"].append(len(completion_ids_list))
         columns["advantage"].append(advantage)
@@ -117,10 +138,21 @@ def tokenize_offline_grpo_rows(
     best_completion_emphasis: float | str,
     eos_token_ids: frozenset[int] = frozenset(),
     drop_degenerate_groups: bool = False,
+    allow_masked_turns: bool = True,
 ) -> dict[str, list]:
+    """Rows rendered from messages carry each completion's assistant spans. Rows given as text carry no turns, so every
+    completion token trains."""
     tokenizer = resolve_tokenizer(processing_class)
     columns = {
-        name: [] for name in ("prompt_input_ids", "completion_input_ids", "group_id", "group_size", "advantage")
+        name: []
+        for name in (
+            "prompt_input_ids",
+            "completion_input_ids",
+            COMPLETION_LOSS_MASK_COLUMN,
+            "group_id",
+            "group_size",
+            "advantage",
+        )
     }
     for position, idx, advantages_list in _scored_groups(
         batch,
@@ -139,7 +171,19 @@ def tokenize_offline_grpo_rows(
             joint_boundary=False,
             eos_token_ids=eos_token_ids,
         )
-        _append_group(columns, idx, prompt_ids, completion_ids_list, advantages_list)
+        if ASSISTANT_SPANS_COLUMN in batch:
+            masks = assistant_token_masks(
+                batch["completions"][position],
+                batch[ASSISTANT_SPANS_COLUMN][position],
+                completion_ids_list,
+                tokenizer,
+                max_completion_length=max_completion_length,
+            )
+        else:
+            masks = [[1] * len(ids) for ids in completion_ids_list]
+        _append_group(
+            columns, idx, prompt_ids, completion_ids_list, _loss_masks(masks, idx, allow_masked_turns), advantages_list
+        )
     return columns
 
 
@@ -166,6 +210,7 @@ def tokenize_offline_grpo_vlm_rows(
     best_completion_emphasis: float | str,
     eos_token_ids: frozenset[int] = frozenset(),
     drop_degenerate_groups: bool = False,
+    allow_masked_turns: bool = True,
 ) -> dict[str, list]:
     """An image run's groups: the prompt expanded by the processor once per group, so the budget counts its image
     tokens. A group whose expanded prompt is over ``max_prompt_length`` is dropped, as cutting it would cut through the
@@ -193,9 +238,8 @@ def tokenize_offline_grpo_vlm_rows(
                     f"completion of the group shares."
                 )
             completions.append(("completions", completion_history))
-        prompt_text, completion_texts = render_prompt_completions(
-            partial(render_vlm_text, processing_class), history, completions
-        )
+        render = partial(render_vlm_text, processing_class)
+        prompt_text, completion_texts = render_prompt_completions(render, history, completions)
         prompt_ids = run_vlm_processor(processing_class, [prompt_text], [pixels])["input_ids"][0].tolist()
         if lacks_emitted_bos(prompt_ids, tokenizer):
             prompt_ids = [tokenizer.bos_token_id, *prompt_ids]
@@ -204,11 +248,19 @@ def tokenize_offline_grpo_vlm_rows(
         completion_ids_list = tokenize_completions_alone(
             completion_texts, tokenizer, max_completion_length=max_completion_length, eos_token_ids=eos_token_ids
         )
+        spans = [
+            assistant_spans(render, history, messages, prompt_text, text)
+            for (_, messages), text in zip(completions, completion_texts, strict=True)
+        ]
+        masks = assistant_token_masks(
+            completion_texts, spans, completion_ids_list, tokenizer, max_completion_length=max_completion_length
+        )
         _append_group(
             columns,
             idx,
             prompt_ids,
             completion_ids_list,
+            _loss_masks(masks, idx, allow_masked_turns),
             advantages_list,
             **{
                 _IMAGES_COLUMN: encode_conversation_images(images),
@@ -220,7 +272,15 @@ def tokenize_offline_grpo_vlm_rows(
 
 
 def tokenize_offline_splits(
-    train_dataset, eval_dataset, args, processing_class, model_config, generation_config, *, is_vlm: bool = False
+    train_dataset,
+    eval_dataset,
+    args,
+    processing_class,
+    model_config,
+    generation_config,
+    *,
+    is_vlm: bool = False,
+    allow_masked_turns: bool = True,
 ):
     num_proc = resolve_map_num_proc(args.dataset_num_proc)
     # In fn_kwargs, not closed over: the map fn must stay picklable, and the cache key fingerprints fn_kwargs.
@@ -232,6 +292,7 @@ def tokenize_offline_splits(
         "best_completion_emphasis": args.best_completion_emphasis,
         "eos_token_ids": resolve_eos_token_ids(resolve_tokenizer(processing_class), model_config, generation_config),
         "drop_degenerate_groups": args.drop_degenerate_groups,
+        "allow_masked_turns": allow_masked_turns,
     }
     # The image map stores prompt ids its processor expanded, so its pixel bounds key the cache: the processor's own
     # fingerprint covers its tokenizer and template only.

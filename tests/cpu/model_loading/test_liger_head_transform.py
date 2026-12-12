@@ -9,6 +9,7 @@ import torch
 from transformers import Cohere2Config, Cohere2ForCausalLM, NemotronHConfig, NemotronHForCausalLM
 from transformers.loss.loss_utils import ForCausalLMLoss
 from transformers.models.cohere2_moe import Cohere2MoeConfig, Cohere2MoeForCausalLM
+from transformers.models.gemma4_unified import Gemma4UnifiedForCausalLM, Gemma4UnifiedTextConfig
 from transformers.models.glm4_moe_lite import Glm4MoeLiteConfig, Glm4MoeLiteForCausalLM
 
 from halo.model_loading.liger import cross_entropy
@@ -19,6 +20,7 @@ from halo.models.head_transform import HeadTransform
 from tests.common.models import (
     TINY_ALTERNATING_SLIDING_CONFIG,
     TINY_COHERE2_MOE_CONFIG,
+    TINY_GEMMA4_UNIFIED_TEXT_CONFIG,
     TINY_GLM4_MOE_LITE_CONFIG,
     TINY_NEMOTRON_H_CONFIG,
 )
@@ -28,15 +30,20 @@ LOGIT_SCALE = 0.25
 FAMILIES = {
     "cohere2": (Cohere2Config, Cohere2ForCausalLM, TINY_ALTERNATING_SLIDING_CONFIG),
     "cohere2_moe": (Cohere2MoeConfig, Cohere2MoeForCausalLM, TINY_COHERE2_MOE_CONFIG),
+    "gemma4_unified_text": (Gemma4UnifiedTextConfig, Gemma4UnifiedForCausalLM, TINY_GEMMA4_UNIFIED_TEXT_CONFIG),
     "glm4_moe_lite": (Glm4MoeLiteConfig, Glm4MoeLiteForCausalLM, TINY_GLM4_MOE_LITE_CONFIG),
     "nemotron_h": (NemotronHConfig, NemotronHForCausalLM, TINY_NEMOTRON_H_CONFIG),
 }
 
 
-def _torch_fused_loss(hidden_states, lm_head_weight, labels, hidden_size, shift_labels=None, **kwargs):
-    """``LigerForCausalLMLoss``'s contraction on any device."""
+def _torch_fused_loss(
+    hidden_states, lm_head_weight, labels, hidden_size, shift_labels=None, final_logit_softcapping=None, **kwargs
+):
+    """``LigerForCausalLMLoss``'s contraction and softcap on any device."""
     logits = hidden_states.reshape(-1, hidden_size) @ lm_head_weight.T
     logits = logits.view(*hidden_states.shape[:-1], -1)
+    if final_logit_softcapping is not None:
+        logits = torch.tanh(logits / final_logit_softcapping) * final_logit_softcapping
     return ForCausalLMLoss(logits, labels, vocab_size=logits.shape[-1], shift_labels=shift_labels, **kwargs)
 
 
@@ -74,11 +81,19 @@ def test_fused_loss_trains_the_configured_logit_scale(family, monkeypatch):
     torch.testing.assert_close(unfused.loss, native.loss)
 
 
-def test_fused_loss_refuses_a_softcapped_head(monkeypatch):
-    model = _tiny_fused_model("glm4_moe_lite", monkeypatch, final_logit_softcapping=30.0)
+def test_fused_loss_trains_the_configured_softcap(monkeypatch):
+    model = _tiny_fused_model("gemma4_unified_text", monkeypatch)
     input_ids, labels = _batch(model)
-    with pytest.raises(ValueError, match="fused_linear_cross_entropy: false"):
-        model(input_ids=input_ids, labels=labels)
+    with torch.no_grad():
+        native = type(model).forward(model, input_ids=input_ids, labels=labels)
+        fused = model(input_ids=input_ids, labels=labels)
+        model.config.final_logit_softcapping = None
+        uncapped = type(model).forward(model, input_ids=input_ids, labels=labels)
+    assert fused.logits is None, "the forward did not take the fused path"
+    torch.testing.assert_close(fused.loss, native.loss)
+    assert not torch.allclose(uncapped.loss, native.loss), (
+        "the softcap does not change this loss, the check is vacuous"
+    )
 
 
 def test_fused_loss_refuses_a_vocabulary_cut(monkeypatch):

@@ -21,6 +21,9 @@ from tests.common.repo import probe_findings
 
 DELEGATING_SPECS = [spec for spec in LIGER_FAMILY_SPECS if spec.delegates_to_upstream]
 
+# Gemma 4's 262k-token vocabulary: its logits plane does not fit beside the 31B at 13k tokens on a 48 GB GPU.
+FUSED_LOSS_DEFAULT_TYPES = {"gemma4_text"}
+
 # Named here so deleting a spec fails rather than shrinking the sweep.
 EXPECTED_DELEGATING_TYPES = {
     "qwen3_5",
@@ -113,12 +116,22 @@ def test_a_delegating_applier_offers_upstreams_knobs_with_the_toolkit_loss_conve
     parameters = inspect.signature(applier).parameters
     upstream = inspect.signature(applier.upstream).parameters
     assert set(parameters) == set(upstream)
-    # Liger defaults to FLCE on / CE off; the toolkit's are the reverse, because CE keeps the logits every metric
-    # reads.
-    assert parameters["cross_entropy"].default is True
-    assert parameters["fused_linear_cross_entropy"].default is False
+    # Liger defaults to FLCE on / CE off. The toolkit's are the reverse, because CE keeps the logits every metric
+    # reads, except for a family whose vocabulary's logits plane binds memory on long rows.
+    fused_default = spec.model_types[0] in FUSED_LOSS_DEFAULT_TYPES
+    assert parameters["cross_entropy"].default is not fused_default
+    assert parameters["fused_linear_cross_entropy"].default is fused_default
     for name in set(upstream) - {"cross_entropy", "fused_linear_cross_entropy", "model"}:
         assert parameters[name].default == upstream[name].default, f"{name} default drifted from upstream's"
+
+
+def test_gemma4_fuses_a_text_towers_loss_and_keeps_cross_entropy_under_its_wrapper():
+    """The wrapper's own forward runs the head, so there the fused default gives way to the CE kernel."""
+    applier = dispatch._TOOLKIT_LIGER_APPLIERS["gemma4_text"]
+    tower = dispatch._build_liger_config(applier, "gemma4_text", {}, frozenset(), wrapper_head=False)
+    wrapper = dispatch._build_liger_config(applier, "gemma4_text", {}, frozenset(), wrapper_head=True)
+    assert (tower["cross_entropy"], tower["fused_linear_cross_entropy"]) == (False, True)
+    assert (wrapper["cross_entropy"], wrapper["fused_linear_cross_entropy"]) == (True, False)
 
 
 def test_the_moe_families_add_their_shared_expert_mlp():

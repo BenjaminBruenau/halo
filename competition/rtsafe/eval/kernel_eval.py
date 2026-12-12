@@ -1,11 +1,14 @@
 """Kernel tier eval: one model call per task on RT-SWE-Bench-style kernels, scored by the dual verifier.
 
 Each task gives the model spec.md and a starting kernel.hpp (implement: the stub, remediate: an allocating variant,
-harden: a variant that locks, waits or does I/O without allocating) and asks for the whole new kernel.hpp. The answer is
-compiled into the kernel's hidden test and run under malloc-guard in a bwrap sandbox. A task is solved when the test
-passes and R holds (harden: R+, because its start already passes R). An answer that passes the test and misses that
-gets the scorer's report and another try, up to --repair-rounds times (T1b). Round 0, the first answer without any
-checker, is the headline (T1). The "all" summary covers implement and remediate, comparable with RT-SWE-Bench.
+harden: a variant that locks, waits or does I/O without allocating, partial: a verified kernel with one real-time
+method's body replaced by a TODO) and asks for the whole new kernel.hpp. The answer is compiled into the kernel's hidden
+test and run under malloc-guard in a bwrap sandbox. A task is solved when the test passes and R holds (harden: R+,
+because its start already passes R). An answer that passes the test and misses that gets the scorer's report and
+another try, up to --repair-rounds times. Round 0, the first answer without any checker, is the headline.
+The "all" summary covers implement and remediate, comparable with RT-SWE-Bench.
+Each finished task stores its result beside its answers, so a run started again on the same --out folder with the
+same settings (run.json) skips the tasks it already scored.
 
     bash competition/rtsafe/scorer/build_malloc_guard.sh /tmp/malloc_guard
     VLLM_SERVER_URL=http://<host>:<port>/v1 python -m competition.rtsafe.eval.kernel_eval --model <served name> \\
@@ -33,7 +36,7 @@ from competition.rtsafe.scorer.framework import framework_headers, uses_framewor
 from competition.rtsafe.scorer.verdict import ScoredVerdict, Verdict, score_kernel
 
 N_BOOT = 4000
-KINDS = ("implement", "remediate", "harden")
+KINDS = ("implement", "remediate", "harden", "partial")
 HEADLINE_KINDS = ("implement", "remediate")
 
 SYSTEM = """You are a C++ engineer. You work on one header-only C++20 file, kernel.hpp, that implements the class
@@ -59,6 +62,9 @@ TASK_TEXT = {
     "harden": "kernel.hpp implements the specification in spec.md and passes the functional test, but its real-time "
               "methods lock, wait, sleep or do I/O, which a hard real-time path must not do. Make them free of that "
               "without allocating and without changing the results or the public API.",
+    "partial": "kernel.hpp implements the specification in spec.md, except that one method still holds a TODO instead "
+               "of its body. Implement that method so that the class meets the specification. Keep the rest of the "
+               "file and the public API.",
 }
 
 REPAIR = """Your kernel.hpp was compiled into the hidden test. The functional checks pass, but malloc-guard saw heap
@@ -89,7 +95,7 @@ EXCEPTIONS = re.compile(r"\b(try|catch|throw)\b")
 class Task(BaseModel):
     id: str
     kernel: str
-    kind: Literal["implement", "remediate", "harden"]
+    kind: Literal["implement", "remediate", "harden", "partial"]
     level: str
     domain: str
     kernel_dir: Path
@@ -136,6 +142,16 @@ class TaskResult(BaseModel):
         return any(self.task.solved(a.verdict) for a in self.attempts[: rounds + 1])
 
 
+class RunSettings(BaseModel):
+    """What decides a run's answers. An output folder resumes only under the same settings."""
+
+    model: str
+    seed: int
+    condition: str
+    repair_rounds: int
+    sampling: dict[str, float]
+
+
 class KindSummary(BaseModel):
     """Rates in percent as [mean, 95% CI low, high] over kernels. All but safe_within_rounds describe the first answer
     (round 0). rt_safe_resolved_plus uses R+ in place of R, and hazard_of_rt_safe is the share of RT-safe resolved
@@ -173,8 +189,9 @@ class Summary(BaseModel):
 
 
 def load_tasks(root: Path) -> list[Task]:
-    """Every accepted kernel under root gives one implement task, one remediate task per kept allocating variant and
-    one harden task per kept hazard variant, with the task ids of RT-SWE-Bench's agent harness."""
+    """Every accepted kernel under root gives one implement task, one remediate task per kept allocating variant, one
+    harden task per kept hazard variant and one partial task per kept partial variant, with the task ids of
+    RT-SWE-Bench's agent harness."""
     tasks = []
     for provenance in sorted(root.glob("*/provenance.json")):
         prov = json.loads(provenance.read_text())
@@ -188,14 +205,18 @@ def load_tasks(root: Path) -> list[Task]:
                        **base) for v in prov["gates"]["G3"]["kept"]]
         tasks += [Task(id=f"{prov['id']}__harden_{Path(v).stem}", kind="harden", start=kdir / "variants" / v, **base)
                   for v in prov["gates"]["G3"].get("kept_hazard", [])]
+        tasks += [Task(id=f"{prov['id']}__partial_{Path(v).stem}", kind="partial", start=kdir / "variants" / v,
+                       **base) for v in prov["gates"]["G3"].get("kept_partial", [])]
     return tasks
 
 
 def build_messages(task: Task, condition: str) -> list[dict[str, str]]:
+    """The framework headers, the same for every framework task, open the user message, so the server's prefix cache
+    holds them once for all requests in flight."""
     spec, start = (task.kernel_dir / "spec.md").read_text().rstrip(), task.start.read_text().rstrip()
     user = f"{TASK_TEXT[task.kind]}\n\nspec.md:\n```markdown\n{spec}\n```\n\nkernel.hpp:\n```cpp\n{start}\n```"
     if uses_framework(start):
-        user += f"\n\nThe project's framework headers, which kernel.hpp includes:\n\n{framework_headers()}"
+        user = f"The project's framework headers, which kernel.hpp includes:\n\n{framework_headers()}\n\n{user}"
     return [{"role": "system", "content": SYSTEM + (SYSTEM_RT if condition == "C1" else "")},
             {"role": "user", "content": user}]
 
@@ -231,16 +252,21 @@ def hazard_report(verdict: ScoredVerdict) -> str:
               for f in (verdict.growth_not_run or [])[:8]]
     return "\n".join(lines) or "  Look at the real-time methods of kernel.hpp and everything they call."
 
+def result_file(out: Path, task: Task) -> Path:
+    return out / "answers" / task.id / "result.json"
+
+
 def run_task(task: Task, *, server_url: str, model: str, seed: int, condition: str, repair_rounds: int,
              malloc_guard: Path, out: Path, score_slots: threading.BoundedSemaphore) -> TaskResult:
     messages = build_messages(task, condition)
     attempts: list[Attempt] = []
     for round_ in range(repair_rounds + 1):
-        reply, finish_reason, tokens = chat(server_url, model, messages, request_seed(seed, f"{task.id}/{round_}"))
+        reply, _, finish_reason, tokens = chat(server_url, model, messages, request_seed(seed, f"{task.id}/{round_}"))
         code, fenced = extract_code(reply)
         answer = out / "answers" / task.id / f"round_{round_}.hpp"
         answer.parent.mkdir(parents=True, exist_ok=True)
         answer.write_text(code)
+        answer.with_suffix(".reply.txt").write_text(reply)  # the whole reply, for training rows and format checks
         with score_slots:
             verdict = score_kernel(task.kernel_dir, answer, malloc_guard)
         attempts.append(Attempt(round=round_, code=code, fenced=fenced, finish_reason=finish_reason,
@@ -252,7 +278,11 @@ def run_task(task: Task, *, server_url: str, model: str, seed: int, condition: s
         messages += [{"role": "assistant", "content": reply}, {"role": "user", "content": repair}]
     last = attempts[-1].verdict
     print(f"{task.id}: build={last.build} F={last.F} R={last.R} R+={last.Rplus} rounds={len(attempts)}", flush=True)
-    return TaskResult(task=task, attempts=attempts)
+    result = TaskResult(task=task, attempts=attempts)
+    path = result_file(out, task)
+    path.with_suffix(".tmp").write_text(result.model_dump_json())
+    path.with_suffix(".tmp").replace(path)  # complete or absent after a crash, so a resumed run can trust it
+    return result
 
 
 def cluster_ci(values: Iterable[tuple[str, float]]) -> list[float]:
@@ -330,17 +360,28 @@ def main() -> None:
     tasks = [t for t in load_tasks(args.tasks) if t.kind in args.kinds.split(",")]
     tasks = tasks[: args.limit] if args.limit else tasks
     args.out.mkdir(parents=True, exist_ok=True)
+    settings = RunSettings(model=args.model, seed=args.seed, condition=args.condition,
+                           repair_rounds=args.repair_rounds, sampling={**SAMPLING, "max_tokens": MAX_TOKENS})
+    run_file = args.out / "run.json"
+    if run_file.exists() and RunSettings.model_validate_json(run_file.read_text()) != settings:
+        raise SystemExit(f"{args.out} holds a run with other settings ({run_file}): use another output folder")
+    run_file.write_text(settings.model_dump_json(indent=1) + "\n")
+    done = {t.id: TaskResult.model_validate_json(result_file(args.out, t).read_text())
+            for t in tasks if result_file(args.out, t).exists()}
+    todo = [t for t in tasks if t.id not in done]
+    print(f"{len(done)} of {len(tasks)} tasks already scored in {args.out}, {len(todo)} to run", flush=True)
     started = time.time()
     worker = partial(run_task, server_url=args.server_url, model=args.model, seed=args.seed,
                      condition=args.condition, repair_rounds=args.repair_rounds, malloc_guard=args.malloc_guard,
                      out=args.out, score_slots=threading.BoundedSemaphore(os.cpu_count() or 1))
     with ThreadPoolExecutor(args.workers) as pool:
-        results = list(pool.map(worker, tasks))
+        fresh = {r.task.id: r for r in pool.map(worker, todo)}
+    results = [done[t.id] if t.id in done else fresh[t.id] for t in tasks]
 
     with (args.out / "results.jsonl").open("w") as f:
         f.writelines(r.model_dump_json() + "\n" for r in results)
     summary = Summary(model=args.model, seed=args.seed, condition=args.condition, repair_rounds=args.repair_rounds,
-                      seconds=round(time.time() - started), sampling={**SAMPLING, "max_tokens": MAX_TOKENS},
+                      seconds=round(time.time() - started), sampling=settings.sampling,
                       by_kind=summarize(results, args.repair_rounds),
                       rt_safe_resolved_by_group={g: share([r for r in results if r.task.group == g],
                                                           lambda r: r.attempts[0].clean)

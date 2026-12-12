@@ -194,6 +194,55 @@ TINY_GEMMA4_WIDE_HEAD_CONFIG = {
     "num_kv_shared_layers": 0,
 }
 
+# Gemma 4's dense text tower (``gemma4_text``) with the E4B's per-layer inputs and shared KV layers and the 31B's one
+# global K=V head, so one model takes both checkpoints' code paths. Same softcap reasoning as the config below.
+TINY_GEMMA4_TEXT_CONFIG = {
+    "vocab_size": 256,
+    "vocab_size_per_layer_input": 256,
+    "hidden_size": 64,
+    "hidden_size_per_layer_input": 16,
+    "intermediate_size": 128,
+    "num_hidden_layers": 4,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "head_dim": 16,
+    "global_head_dim": 32,
+    "num_global_key_value_heads": 1,
+    "attention_k_eq_v": True,
+    "layer_types": ["sliding_attention", "full_attention", "sliding_attention", "full_attention"],
+    "num_kv_shared_layers": 2,
+    "sliding_window": 16,
+    "max_position_embeddings": 256,
+    "enable_moe_block": False,
+    "final_logit_softcapping": 0.05,
+    "tie_word_embeddings": True,
+}
+
+# The text tower of Gemma 4 12B (``gemma4_unified_text``) at the hub's geometry: a tied head, one global
+# K=V head, a sliding then a full layer. The softcap is small enough that the tanh saturates on random logits, so a
+# fused loss that dropped it would show in the loss and the gradients.
+TINY_GEMMA4_UNIFIED_TEXT_CONFIG = {
+    "vocab_size": 256,
+    "vocab_size_per_layer_input": 256,
+    "hidden_size": 64,
+    "intermediate_size": 128,
+    "num_hidden_layers": 2,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "head_dim": 16,
+    "global_head_dim": 32,
+    "num_global_key_value_heads": 1,
+    "attention_k_eq_v": True,
+    "layer_types": ["sliding_attention", "full_attention"],
+    "sliding_window": 16,
+    "max_position_embeddings": 256,
+    "hidden_size_per_layer_input": 0,
+    "num_kv_shared_layers": 0,
+    "enable_moe_block": False,
+    "final_logit_softcapping": 0.05,
+    "tie_word_embeddings": True,
+}
+
 # Text config, since the rollout server refuses ``qwen3_5_moe_text``: period-4 L,L,L,F interleave, a shared expert, 8
 # experts top-2.
 TINY_QWEN35_MOE_CONFIG = {

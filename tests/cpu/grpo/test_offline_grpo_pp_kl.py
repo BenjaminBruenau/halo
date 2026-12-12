@@ -7,7 +7,11 @@ import types
 import pytest
 import torch
 
-from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN, OfflineGRPODataCollatorWithPadding
+from halo.data.collators.offline_grpo import (
+    COMPLETION_LOSS_MASK_COLUMN,
+    REF_PER_TOKEN_LOGPS_COLUMN,
+    OfflineGRPODataCollatorWithPadding,
+)
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, token_logprobs
 from halo.trainers.grpo.objective.logratio import KL_LOGRATIO_CLAMP
 from halo.trainers.grpo.offline.offline_rules import reject_offline_pp_options, resolve_pp_max_length
@@ -46,6 +50,7 @@ def _collated_batch() -> dict[str, torch.Tensor]:
         "prompt_attention_mask": prompt_mask,
         "completion_input_ids": completion_ids,
         "completion_attention_mask": completion_mask,
+        COMPLETION_LOSS_MASK_COLUMN: completion_mask,
         "advantage": torch.tensor(ADVANTAGES),
         "group_size": torch.tensor(GROUP_SIZES),
     }
@@ -294,6 +299,8 @@ def test_collator_carries_reference_logps_aligned_with_completions():
         # An empty completion is substituted by a masked pad token; it carries no reference values.
         {"prompt_input_ids": [5], "completion_input_ids": [], "group_id": 1, "group_size": 1, "advantage": 0.0},
     ]
+    for row in rows:
+        row[COMPLETION_LOSS_MASK_COLUMN] = [1] * len(row["completion_input_ids"])
     assert REF_PER_TOKEN_LOGPS_COLUMN not in collator(rows)
 
     for row, values in zip(rows, ([-0.1, -0.2, -0.3], [-0.4], []), strict=True):
@@ -317,6 +324,7 @@ def test_all_empty_completions_keep_reference_and_completion_shapes_aligned():
         {
             "prompt_input_ids": [5],
             "completion_input_ids": [],
+            COMPLETION_LOSS_MASK_COLUMN: [],
             "group_id": 0,
             "group_size": 2,
             "advantage": advantage,
@@ -328,6 +336,7 @@ def test_all_empty_completions_keep_reference_and_completion_shapes_aligned():
     assert batch[REF_PER_TOKEN_LOGPS_COLUMN].shape == batch["completion_input_ids"].shape == (2, 1)
     assert batch[REF_PER_TOKEN_LOGPS_COLUMN].eq(0).all()
     assert batch["completion_attention_mask"].eq(0).all()
+    assert batch[COMPLETION_LOSS_MASK_COLUMN].eq(0).all()
 
 
 def test_the_pp_ctor_gate_accepts_a_kl_term():

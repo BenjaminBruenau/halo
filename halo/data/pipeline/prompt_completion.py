@@ -32,6 +32,36 @@ def render_prompt_completions(
     return prompt_text, completion_texts
 
 
+def assistant_spans(
+    render: Callable[[list[dict[str, Any]]], str],
+    prompt_messages: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    prompt_text: str,
+    completion_text: str,
+) -> list[list[int]]:
+    """The ``[start, end)`` character ranges of the assistant turns in ``completion_text``, which
+    :func:`render_prompt_completions` rendered from ``messages`` after ``prompt_text``. Turn ``k`` covers what
+    ``render(prompt + messages[:k + 1])`` adds to ``render(prompt + messages[:k])``. Raises on a completion with no
+    assistant turn, and where a render is not a prefix of the next one, since the turns cannot be told apart then."""
+    if not any(message["role"] == "assistant" for message in messages):
+        raise ValueError("A completion needs at least one assistant turn: only assistant turns train")
+    if all(message["role"] == "assistant" for message in messages):
+        return [[0, len(completion_text)]]
+    spans, start, previous = [], 0, prompt_text
+    for k, message in enumerate(messages, start=1):
+        text = prompt_text + completion_text if k == len(messages) else render(prompt_messages + messages[:k])
+        if not text.startswith(previous):
+            raise ValueError(
+                f"The chat template changes the turns before a completion's turn {k} ({message['role']}) when it "
+                "renders it, so the completion's assistant turns cannot be located in its text."
+            )
+        end = len(text) - len(prompt_text)
+        if message["role"] == "assistant":
+            spans.append([start, end])
+        start, previous = end, text
+    return spans
+
+
 def _split_jointly(
     prompt: str, completions: Sequence[str], tokenizer: PreTrainedTokenizerBase
 ) -> tuple[list[int], int, list[list[int]]]:
@@ -121,3 +151,41 @@ def tokenize_completions_jointly(
     of the prompt's last tokens moved into them, which that prompt must end without or the sequence repeats them."""
     _, overlap, completion_ids = _split_jointly(prompt, completions, tokenizer)
     return _close_completions(completion_ids, tokenizer, eos_token_ids, max_completion_length), overlap
+
+
+def assistant_token_masks(
+    completions: Sequence[str],
+    spans: Sequence[Sequence[Sequence[int]]],
+    completion_ids: Sequence[list[int]],
+    tokenizer: PreTrainedTokenizerBase,
+    *,
+    max_completion_length: int | None,
+) -> list[list[int]]:
+    """For each completion as :func:`tokenize_completions_alone` gave its ids, 1 on a token that starts inside one of
+    its assistant ``spans`` (:func:`assistant_spans`) and 0 on a token of a tool or user turn. A closing EOS takes the
+    value of the token before it. A completion that is one assistant span from end to end needs no offsets."""
+    completion_cap = max_completion_length if is_bounded_length(max_completion_length) else None
+    masks = []
+    for text, text_spans, ids in zip(completions, spans, completion_ids, strict=True):
+        ranges = [(start, end) for start, end in text_spans]
+        if ranges == [(0, len(text))]:
+            masks.append([1] * len(ids))
+            continue
+        if not tokenizer.is_fast:
+            raise ValueError(
+                "A completion with tool or user turns needs a fast tokenizer: its assistant turns are found through "
+                "the tokens' character offsets"
+            )
+        encoded = tokenizer(
+            text,
+            truncation=completion_cap is not None,
+            max_length=completion_cap,
+            add_special_tokens=False,
+            return_offsets_mapping=True,
+        )
+        text_ids = encoded["input_ids"]
+        if ids[: len(text_ids)] != text_ids[: len(ids)]:
+            raise ValueError("A completion's offsets were read off other token ids than the completion holds")
+        mask = [int(any(start <= begin < end for start, end in ranges)) for begin, _ in encoded["offset_mapping"]]
+        masks.append((mask + mask[-1:])[: len(ids)])
+    return masks

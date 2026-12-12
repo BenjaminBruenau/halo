@@ -1,0 +1,42 @@
+# Parameters of the UR driver's own controllers for the census (ur_controllers at 950f5ca). The values come from the
+# package's test parameter files where it has one, else from the parameter defaults. ScaledJointTrajectoryController
+# is left out: it builds on ros2_controllers' joint_trajectory_controller, which is never mined.
+speed_scaling_state_broadcaster:
+  ros__parameters:
+    tf_prefix: ""
+    state_publish_rate: 100.0
+gpio_controller:
+  ros__parameters:
+    tf_prefix: ""
+force_mode_controller:
+  ros__parameters:
+    tf_prefix: ""
+    damping: 0.025
+    gain_scaling: 0.5
+    check_io_successful_retries: 10
+friction_model_controller:
+  ros__parameters:
+    tf_prefix: ""
+    check_io_successful_retries: 10
+freedrive_mode_controller:
+  ros__parameters:
+    tf_prefix: ""
+    inactive_timeout: 10
+passthrough_trajectory_controller:
+  ros__parameters:
+    tf_prefix: ""
+    joints: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint, wrist_1_joint, wrist_2_joint, wrist_3_joint]
+    state_interfaces: [position, velocity]
+ur_configuration_controller:
+  ros__parameters:
+    tf_prefix: ""
+tool_contact_controller:
+  ros__parameters:
+    tf_prefix: ""
+    action_monitor_rate: 20.0
+gravity_update_controller:
+  ros__parameters:
+    tf_prefix: ""
+twist_controller:
+  ros__parameters:
+    tf_prefix: ""

@@ -23,6 +23,8 @@ from tests.common.harness import gpu_test_main, record_check
 from tests.common.liger_appliers import liger_applier
 from tests.common.models import (
     TINY_COHERE2_MOE_CONFIG,
+    TINY_GEMMA4_TEXT_CONFIG,
+    TINY_GEMMA4_UNIFIED_TEXT_CONFIG,
     TINY_GLM4_MOE_LITE_CONFIG,
     TINY_NEMOTRON_H_CONFIG,
     TINY_QWEN35_MOE_CONFIG,
@@ -58,10 +60,13 @@ GRAD_COS_MIN = 0.99
 
 NATIVE_SPECS = [spec for spec in LIGER_FAMILY_SPECS if spec.modeling_module]
 
-# Buildable from a tiny config in this repo. Cohere2 MoE carries a `logit_scale`; GLM-4.7-Flash's and Nemotron-H's FLCE
-# defaults are what production relies on for long-context runs.
+# Buildable from a tiny config in this repo. Cohere2 MoE carries a `logit_scale` and both Gemma 4 text towers a softcap
+# (upstream's applier serves `gemma4_text`, the toolkit spec `gemma4_unified_text`); GLM-4.7-Flash's and Nemotron-H's
+# FLCE defaults are what production relies on for long-context runs.
 FUSED_HEAD_FAMILIES = {
     "cohere2_moe": TINY_COHERE2_MOE_CONFIG,
+    "gemma4_text": TINY_GEMMA4_TEXT_CONFIG,
+    "gemma4_unified_text": TINY_GEMMA4_UNIFIED_TEXT_CONFIG,
     "glm4_moe_lite": TINY_GLM4_MOE_LITE_CONFIG,
     "nemotron_h": TINY_NEMOTRON_H_CONFIG,
 }

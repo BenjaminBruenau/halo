@@ -6,7 +6,7 @@ import pytest
 import torch
 from torch import nn
 
-from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN, REF_PER_TOKEN_LOGPS_COLUMN
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 from halo.trainers.metrics.world_metrics import WorldMetrics
 
@@ -20,12 +20,18 @@ class _Policy(nn.Module):
         return SimpleNamespace(logits=self.scores[:, -logits_to_keep:])
 
 
-def _batch():
+COMPLETION_ATTENTION = [[1, 1, 1], [1, 1, 0], [1, 0, 0]]
+# Row 0's middle token belongs to a tool turn: the forward reads it, the loss leaves it out.
+LOSS_MASKS = {"every_token": COMPLETION_ATTENTION, "masked_turn": [[1, 0, 1], [1, 1, 0], [1, 0, 0]]}
+
+
+def _batch(loss_mask):
     return {
         "prompt_input_ids": torch.tensor([[1, 2], [3, 4], [0, 5]]),
         "prompt_attention_mask": torch.tensor([[1, 1], [1, 1], [0, 1]]),
         "completion_input_ids": torch.tensor([[2, 4, 6], [1, 3, 0], [5, 0, 0]]),
-        "completion_attention_mask": torch.tensor([[1, 1, 1], [1, 1, 0], [1, 0, 0]]),
+        "completion_attention_mask": torch.tensor(COMPLETION_ATTENTION),
+        COMPLETION_LOSS_MASK_COLUMN: torch.tensor(loss_mask),
         "advantage": torch.tensor([1.5, -0.8, -1.3]),
         "group_size": torch.tensor([2, 2, 3]),
         REF_PER_TOKEN_LOGPS_COLUMN: torch.tensor([[-7.2, -0.7, -5.8], [-8.4, -4.2, 0.0], [-6.7, 0.0, 0.0]]),
@@ -43,7 +49,7 @@ def _oracle(scores, batch, *, floor, loss_type, formulation):
     delta = torch.minimum(reference, policy.detach() + 5.0) - policy
     weights = policy.exp() if formulation == "prob_weighted" else policy
     tokens = -weights * batch["advantage"].unsqueeze(1) + 0.2 * (delta.exp() - delta - 1)
-    mask = batch["completion_attention_mask"]
+    mask = batch[COMPLETION_LOSS_MASK_COLUMN]
     group_weights = batch["group_size"].float().reciprocal()
     rows = (tokens * mask).sum(1) * group_weights
     counts = mask.sum(1).float()
@@ -65,7 +71,8 @@ def _oracle(scores, batch, *, floor, loss_type, formulation):
         (None, "reinforce", "dr_grpo"),
     ],
 )
-def test_loss_consumes_stored_raw_reference_at_the_live_scheduled_floor(loss_type, formulation, floor):
+@pytest.mark.parametrize("loss_mask", list(LOSS_MASKS.values()), ids=list(LOSS_MASKS))
+def test_loss_consumes_stored_raw_reference_at_the_live_scheduled_floor(loss_type, formulation, floor, loss_mask):
     trainer = OfflineGRPOTrainer.__new__(OfflineGRPOTrainer)
     trainer.model = _Policy()
     trainer.model.min_log_prob = floor
@@ -79,7 +86,7 @@ def test_loss_consumes_stored_raw_reference_at_the_live_scheduled_floor(loss_typ
     trainer.args = SimpleNamespace(policy_gradient_formulation=formulation)
     trainer.max_completion_length = 4
     trainer._sign_metrics = {"train": WorldMetrics(), "eval": WorldMetrics()}
-    batch = _batch()
+    batch = _batch(loss_mask)
     raw_reference = batch[REF_PER_TOKEN_LOGPS_COLUMN].clone()
     oracle_scores = trainer.model.scores.detach().clone().requires_grad_()
     expected = _oracle(oracle_scores, batch, floor=floor, loss_type=loss_type, formulation=formulation)

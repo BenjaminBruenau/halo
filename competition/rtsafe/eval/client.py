@@ -3,6 +3,7 @@ such as Halo's vLLM image, through the openai package (a Halo dependency, so the
 
 import hashlib
 from functools import cache
+from typing import NamedTuple
 
 from openai import OpenAI
 
@@ -13,6 +14,13 @@ MAX_TOKENS = 8192
 TIMEOUT_SECONDS = 1800
 
 
+class Completion(NamedTuple):
+    reply: str
+    reasoning: str  # what the model thought before the reply, empty without thinking
+    finish_reason: str
+    tokens: int  # new tokens, reasoning included
+
+
 @cache
 def _client(server_url: str) -> OpenAI:
     # A local vLLM server needs no key. No retries: a failed request fails the eval loudly.
@@ -20,13 +28,17 @@ def _client(server_url: str) -> OpenAI:
 
 
 def chat(server_url: str, model: str, messages: list[dict[str, str]], seed: int,
-         max_tokens: int = MAX_TOKENS) -> tuple[str, str, int]:
-    """Returns (reply text, finish reason, new tokens)."""
+         max_tokens: int = MAX_TOKENS, thinking: bool = False) -> Completion:
+    """One answer. With thinking, Gemma 4 reasons before it replies, and the server needs vLLM's reasoning parser
+    (--reasoning-parser gemma4), or the reasoning stays in the reply."""
     response = _client(server_url).chat.completions.create(
         model=model, messages=messages, max_tokens=max_tokens, seed=seed, temperature=SAMPLING["temperature"],
-        top_p=SAMPLING["top_p"], extra_body={"top_k": SAMPLING["top_k"]})
+        top_p=SAMPLING["top_p"],
+        extra_body={"top_k": SAMPLING["top_k"], "chat_template_kwargs": {"enable_thinking": thinking}})
     choice = response.choices[0]
-    return choice.message.content or "", choice.finish_reason, response.usage.completion_tokens
+    # vLLM returns the reasoning in a field the OpenAI API does not have.
+    reasoning = choice.message.model_extra.get("reasoning") or ""
+    return Completion(choice.message.content or "", reasoning, choice.finish_reason, response.usage.completion_tokens)
 
 
 def request_seed(seed: int, key: str) -> int:

@@ -11,6 +11,7 @@ import torch.distributed.nn.functional as dist_nn
 from torch import nn
 
 from halo.data.collators.offline_grpo import (
+    COMPLETION_LOSS_MASK_COLUMN,
     REF_PER_TOKEN_LOGPS_COLUMN,
     OfflineGRPOCPDataCollatorWithPadding,
 )
@@ -31,6 +32,7 @@ def _inputs(with_reference: bool):
         {
             "prompt_input_ids": [11, 12],
             "completion_input_ids": [21, 22],
+            COMPLETION_LOSS_MASK_COLUMN: [1, 1],
             "group_id": 0,
             "group_size": 2,
             "advantage": 1.5,
@@ -38,6 +40,7 @@ def _inputs(with_reference: bool):
         {
             "prompt_input_ids": [13],
             "completion_input_ids": [23],
+            COMPLETION_LOSS_MASK_COLUMN: [1],
             "group_id": 0,
             "group_size": 2,
             "advantage": -0.5,
@@ -111,6 +114,7 @@ def _kl_rows(cp_size: int) -> dict[str, torch.Tensor]:
         {
             "prompt_input_ids": [1],
             "completion_input_ids": [2, 3, 4, 5, 6, 7, 8],
+            COMPLETION_LOSS_MASK_COLUMN: [1, 1, 1, 1, 1, 1, 1],
             "group_id": 0,
             "group_size": 2,
             "advantage": 1.5,
@@ -119,6 +123,7 @@ def _kl_rows(cp_size: int) -> dict[str, torch.Tensor]:
         {
             "prompt_input_ids": [9, 10, 11, 12, 13],
             "completion_input_ids": [14, 15, 16],
+            COMPLETION_LOSS_MASK_COLUMN: [1, 1, 1],
             "group_id": 0,
             "group_size": 2,
             "advantage": -0.5,

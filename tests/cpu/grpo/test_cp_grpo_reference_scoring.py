@@ -9,7 +9,7 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
-from halo.data.collators.offline_grpo import OfflineGRPOCPDataCollatorWithPadding
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN, OfflineGRPOCPDataCollatorWithPadding
 from halo.distributed.context_parallel.sequence_chunks import cp_shift_against_full_labels
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
@@ -22,6 +22,7 @@ def _batch(cp_size):
             {
                 "prompt_input_ids": [1, 2, 3, 4],
                 "completion_input_ids": [5, 6, 7, 8, 9, 10, 11],
+                COMPLETION_LOSS_MASK_COLUMN: [1, 1, 1, 1, 1, 1, 1],
                 "group_id": 0,
                 "group_size": 2,
                 "advantage": 1.0,
@@ -29,6 +30,7 @@ def _batch(cp_size):
             {
                 "prompt_input_ids": [12],
                 "completion_input_ids": [13, 14, 15],
+                COMPLETION_LOSS_MASK_COLUMN: [1, 1, 1],
                 "group_id": 0,
                 "group_size": 2,
                 "advantage": -1.0,
@@ -36,6 +38,7 @@ def _batch(cp_size):
             {
                 "prompt_input_ids": [16, 17],
                 "completion_input_ids": [],
+                COMPLETION_LOSS_MASK_COLUMN: [],
                 "group_id": 1,
                 "group_size": 1,
                 "advantage": 0.0,
@@ -92,6 +95,7 @@ def _ragged_batch(cp_size):
             {
                 "prompt_input_ids": prompt.tolist(),
                 "completion_input_ids": completion.tolist(),
+                COMPLETION_LOSS_MASK_COLUMN: [1] * len(completion),
                 "group_id": index // 2,
                 "group_size": 2,
                 "advantage": 1.0,

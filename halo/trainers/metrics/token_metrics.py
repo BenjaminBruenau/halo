@@ -10,6 +10,7 @@ from typing import Any
 
 import torch
 
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.models.attention.tree_plan import TREE_ATTENTION_KEY
 from halo.runtime.ranks import get_global_world_size, is_global_main_process
@@ -211,7 +212,7 @@ class TokenMetricsMixin:
             return (labels != LABEL_IGNORE_INDEX).sum()
         loss_mask = effective_loss_mask(inputs)
         if loss_mask is None:
-            loss_mask = inputs.get("completion_attention_mask")
+            loss_mask = inputs.get(COMPLETION_LOSS_MASK_COLUMN)
         return loss_mask.sum() if loss_mask is not None else None
 
     def _accumulate_unmasked_output_tokens(self, local_count):

@@ -17,7 +17,7 @@ import scripts.training.grpo.offline as offline_grpo_script
 from halo.checkpoint.format import REFERENCE_LOGPS_FILE
 from halo.configs.grpo_offline import OfflineGRPOConfig
 from halo.configs.script_arguments import ModelArguments
-from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN, REF_PER_TOKEN_LOGPS_COLUMN
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.models.attention.gpt_oss_sinks import SinksPolicy
 from halo.models.moe.expert_lora_spec import ExpertLoraSpec
@@ -293,6 +293,7 @@ def _loss_forwards(ref_model) -> tuple[list[dict], _PeftPolicy]:
         "prompt_attention_mask": torch.ones(1, 3, dtype=torch.long),
         "completion_input_ids": torch.zeros(1, 2, dtype=torch.long),
         "completion_attention_mask": torch.ones(1, 2, dtype=torch.long),
+        COMPLETION_LOSS_MASK_COLUMN: torch.ones(1, 2, dtype=torch.long),
         "advantage": torch.ones(1),
     }
     with pytest.raises(_ReferenceReached):

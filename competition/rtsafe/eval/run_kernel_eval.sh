@@ -4,7 +4,8 @@
 #   bash competition/rtsafe/eval/run_kernel_eval.sh <served model name> <condition C0|C1> <task dir> <output dir> \
 #     <seed>...
 # Optional: KINDS (default implement,remediate), WORKERS (tasks in flight, default 128, fewer for long prompts on a
-# server with a small KV cache). Each seed writes summary.json, results.jsonl, answers/ and eval.log to
+# server with a small KV cache), REPAIR_ROUNDS (default 3, 0 for first answers only, which per-task pass rates use).
+# Each seed writes summary.json, results.jsonl, answers/ and eval.log to
 # <output dir>/seed_<seed>/. It runs from its own copy of competition/ in code/ beside them, so edits made while it
 # runs do not reach it (bash rereads score_kernel.sh and g++ the headers for every answer).
 set -euo pipefail
@@ -12,6 +13,7 @@ REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 MODEL=$1; COND=$2; TASKS=$(realpath "$3"); OUT_ROOT=$(realpath -m "$4"); shift 4
 KINDS=${KINDS:-implement,remediate}
 WORKERS=${WORKERS:-128}
+REPAIR_ROUNDS=${REPAIR_ROUNDS:-3}
 for SEED in "$@"; do
   OUT="$OUT_ROOT/seed_$SEED"
   mkdir -p "$OUT"
@@ -24,6 +26,7 @@ for SEED in "$@"; do
     --mount type=bind,src="$OUT",dst=/out \
     -w /workspace rtsafe-scorer:halo-1.3.1 \
     bash -c "python -m competition.rtsafe.eval.kernel_eval --model '$MODEL' --seed $SEED --condition $COND \
-               --kinds $KINDS --tasks /kernels --malloc-guard /opt/malloc_guard --out /out --workers $WORKERS; \
+               --kinds $KINDS --tasks /kernels --malloc-guard /opt/malloc_guard --out /out --workers $WORKERS \
+               --repair-rounds $REPAIR_ROUNDS; \
              status=\$?; chown -R \"\$HOST_IDS\" /out; exit \$status" > "$OUT/eval.log" 2>&1
 done

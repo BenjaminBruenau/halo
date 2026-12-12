@@ -105,7 +105,9 @@ def score_runtime(kernel_dir: Path, candidate: Path | None, malloc_guard: Path,
         [*SANDBOX, "bash", str(SCORE_KERNEL), str(kernel_dir), "-" if candidate is None else str(candidate)],
         input=source, capture_output=True, check=True, env={**os.environ, "MALLOC_GUARD": str(malloc_guard)},
     )
-    return RuntimeVerdict.model_validate_json(result.stdout.decode().strip().splitlines()[-1])
+    # The test prints values computed by model-written code, which can be any bytes. Only the last line, the
+    # verdict JSON that score_kernel.sh writes, is parsed.
+    return RuntimeVerdict.model_validate_json(result.stdout.decode(errors="replace").strip().splitlines()[-1])
 
 
 def static_check(kernel_dir: Path, candidate: Path, malloc_guard: Path) -> StaticReport:

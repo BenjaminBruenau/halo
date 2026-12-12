@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN, OfflineGRPODataCollatorWithPadding
 from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN as OFFLINE_REF_LOGPS
-from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.preference.dpo import DistributedDPOTrainer
 from scripts.benchmarks.reference import recording
@@ -102,7 +102,8 @@ def test_the_digest_ignores_key_order_index_dtype_and_the_runs_own_reference_log
 
 def _offline_grpo_batch(group_size: int = 4, ref_logps: list[float] | None = None, **row) -> dict:
     row = {"prompt_input_ids": [5, 6], "completion_input_ids": [7, 8, 9], "advantage": 0.5, "group_id": 0} | row
-    row |= {"group_size": group_size} | ({OFFLINE_REF_LOGPS: ref_logps} if ref_logps is not None else {})
+    row |= {"group_size": group_size, COMPLETION_LOSS_MASK_COLUMN: [1] * len(row["completion_input_ids"])}
+    row |= {OFFLINE_REF_LOGPS: ref_logps} if ref_logps is not None else {}
     return OfflineGRPODataCollatorWithPadding(pad_token_id=0)([row])
 
 

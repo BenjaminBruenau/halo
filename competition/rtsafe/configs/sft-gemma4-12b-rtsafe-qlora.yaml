@@ -1,0 +1,68 @@
+# Gemma 4 12B, attention and MLP QLoRA on verified real-time C++ answers (train/sft_data.py rows of the train split),
+# one GPU. The same settings as sft-gemma4-e4b-rtsafe-lora.yaml, with 4-bit weights: a 13,600-token row materializes
+# about 14 GB of fp32 logits over the 262k-token vocabulary, which does not fit beside 24 GB of bf16 weights on a
+# 48 GB GPU. The 12B ships the 31B's chat template, so it takes the 31B's training template
+# (agent-docs/models/gemma4.md, "Training chat template").
+# `dataset` is a list, which the command line cannot override: point it at the rows file in a copy of this config.
+# Launch from the checkout root:
+#   whitehalo launch sft <config copy> --gpus <ada> -- --model_name_or_path=<model dir> --output_dir=<checkpoint dir>
+
+# --- Model ---
+model_name_or_path: google/gemma-4-12B-it
+load_in_4bit: true
+use_bnb_nested_quant: true
+
+# --- Dataset ---
+dataset:
+- sft-train.jsonl
+conversation_field: messages
+test_size: 0.02
+train_on_completions_only: true
+chat_template: jinja-templates/gemma4/gemma4-chat.jinja
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+
+# --- Attention & kernels ---
+attn_implementation: sdpa   # global_head_dim=512: Halo forces mem-efficient SDPA, sliding layers run FlexAttention
+packing: false              # rows run from 1,000 to 14,000 tokens: the framework headers open the long ones
+max_length: 16384
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 4
+
+# --- Output ---
+output_dir: checkpoints/sft-gemma4-12b-rtsafe-qlora
+eval_strategy: epoch
+save_strategy: epoch        # the training loop saves nothing at its end, so each epoch writes the adapter
+save_only_model: true
+save_total_limit: 2
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 4
+remove_unused_columns: false

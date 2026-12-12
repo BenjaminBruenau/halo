@@ -58,8 +58,10 @@ class Method(BaseModel):
     name: str
     const: bool
     static: bool
+    result: str  # the return type as written, "void" when it returns nothing
     params: list[Param]
     body_start: int
+    body_end: int  # the offset of the body's closing brace
     statements: list[int]
     ref_bindings: list[RefBinding]
     member_reads: list[MemberRead]
@@ -163,8 +165,10 @@ def _method(cursor: cindex.Cursor, class_name: str) -> Method | None:
                 and (b := _ref_binding(c, parameter=False))]
     bindings += [b for c in cursor.get_arguments() if (b := _ref_binding(c, parameter=True))]
     return Method(name=cursor.spelling, const=cursor.is_const_method(), static=cursor.is_static_method(),
+                  result=cursor.result_type.spelling,
                   params=[Param(name=p.spelling, numeric=_numeric(p.type)) for p in cursor.get_arguments()],
-                  body_start=body.extent.start.offset + 1, member_reads=reads, calls=calls,
+                  body_start=body.extent.start.offset + 1, body_end=body.extent.end.offset - 1, member_reads=reads,
+                  calls=calls,
                   statements=[c.extent.start.offset for c in body.get_children()], ref_bindings=bindings)
 
 

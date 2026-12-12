@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from halo.data.collators.offline_grpo import (
+    COMPLETION_LOSS_MASK_COLUMN,
     REF_PER_TOKEN_LOGPS_COLUMN,
     OfflineGRPOCPDataCollatorWithPadding,
     OfflineGRPODataCollatorWithPadding,
@@ -36,6 +37,7 @@ def _row(prompt, completion, *, reference=None):
     row = {
         "prompt_input_ids": prompt,
         "completion_input_ids": completion,
+        COMPLETION_LOSS_MASK_COLUMN: [1] * len(completion),
         "group_id": 1,
         "group_size": 2,
         "advantage": 0.5,

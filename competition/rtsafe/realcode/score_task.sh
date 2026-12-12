@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Inside the mining image (called by evaluate.sh): apply the task's base patch (optional, it makes the start state the
+# model saw, as RT-SWE-Bench's base.diff does), then a patch, then the task's hidden tests (tests.diff, optional, like
+# SWE-bench's test patch), rebuild the task's packages, run their tests (F) and the task's probes (R: no allocation in
+# any guarded cycle, R+: R and no lock, wait, sleep, I/O or free either), and write <log dir>/result.json.
+#   score_task.sh <task dir> <patch.diff | none> <log dir>
+# task.json fields used here: id, repo (folder under /ws/src), base_patch (optional), rebuild (packages to build, in
+# order), tests (pairs of package and ctest regex), probes (each a probe binary and its arguments, where @config@
+# stands for the probes' config folder, as in census_probes.txt).
+# BUILD_NAMED_TESTS=1: of the packages with tests in task.json, build only the libraries and those tests' programs. A
+# header-only library with a hundred test programs otherwise compiles them all for every patch, to run a handful.
+# Four compilers at once and no load limit, so many patches can be scored side by side.
+# No -u: the ROS setup scripts read unset variables.
+set -o pipefail
+TASK=$1
+PATCH=$2
+LOG=$3
+CMAKE_ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON)
+field() { python3 -c 'import json, sys; t = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$TASK/task.json" "$1"; }
+ID=$(field 't["id"]')
+REPO=/ws/src/$(field 't["repo"]')
+BASE=$(field 't.get("base_patch", "")')
+read -r -a REBUILD <<< "$(field '" ".join(t["rebuild"])')"
+# The build outputs of a CMake package in its build folder $1 that the tests matching the regex $2 need.
+named_targets() {
+  python3 - "$1" "$2" <<'EOF'
+import json, os, re, subprocess, sys
+
+build, regex = sys.argv[1:]
+run = lambda *cmd: subprocess.run(cmd, cwd=build, capture_output=True, text=True, check=True).stdout
+tests = json.loads(run("ctest", "--show-only=json-v1"))["tests"]
+programs = {os.path.relpath(t["command"][0], build) for t in tests if re.search(regex, t["name"])}
+linked = [line.rsplit(": ", 1) for line in run("ninja", "-t", "targets", "all").splitlines() if "_LINKER__" in line]
+print(*[out for out, rule in linked if "_LIBRARY_LINKER__" in rule or out in programs])
+EOF
+}
+cd /ws
+applied=1; build=1; F=0; R=0; Rplus=0; tests=""; probes="[]"
+if [[ -n "$BASE" ]]; then
+  git -C "$REPO" apply --whitespace=nowarn "$TASK/$BASE" > "$LOG/apply.log" 2>&1 || applied=0
+fi
+if [[ $applied == 1 && "$PATCH" != none ]]; then
+  git -C "$REPO" apply --whitespace=nowarn "$PATCH" >> "$LOG/apply.log" 2>&1 || applied=0
+fi
+if [[ $applied == 1 && -f "$TASK/tests.diff" ]]; then
+  git -C "$REPO" apply --whitespace=nowarn "$TASK/tests.diff" >> "$LOG/apply.log" 2>&1 || applied=0
+fi
+if [[ $applied == 1 && "${BUILD_NAMED_TESTS:-0}" == 1 ]]; then
+  while read -r package regex; do
+    read -r -a targets <<< "$(named_targets "/ws/build/$package" "$regex")"
+    { ninja -C "build/$package" -j 4 "${targets[@]}" && cmake --install "build/$package"; } >> "$LOG/build.log" 2>&1 || build=0
+  done < <(field '"\n".join(f"{p} {r}" for p, r in t["tests"])')
+elif [[ $applied == 1 ]]; then
+  colcon build --packages-select "${REBUILD[@]}" --event-handlers console_cohesion+ --cmake-args "${CMAKE_ARGS[@]}" > "$LOG/build.log" 2>&1 || build=0
+else
+  build=0
+fi
+if [[ $build == 1 ]]; then
+  source /ws/install/setup.bash
+  F=1
+  while read -r package regex; do
+    # A test without its own time limit gets 300 seconds, so an answer that loops forever fails instead of hanging.
+    # colcon itself can hang after such a test, hence the outer limit. A cut-off run leaves no results, which
+    # test-result would report as 0 tests and no failure, so a cut-off run and a run of 0 tests both fail F.
+    # console_cohesion+ keeps ctest's whole output in test.log, the failed checks of every test included.
+    timeout -k 10 900 colcon test --packages-select "$package" --event-handlers console_cohesion+ \
+      --ctest-args -R "$regex" --timeout 300 >> "$LOG/test.log" 2>&1
+    status=$?
+    if [[ $status == 124 || $status == 137 ]]; then
+      F=0
+      echo "[rtsafe] colcon test cut off after 900 s" >> "$LOG/test.log"
+    fi
+    colcon test-result --test-result-base "build/$package" > "$LOG/test_result.last" 2>&1 || F=0
+    grep -q "^Summary: 0 tests" "$LOG/test_result.last" && F=0
+    cat "$LOG/test_result.last" >> "$LOG/test_result.log"
+  done < <(field '"\n".join(f"{p} {r}" for p, r in t["tests"])')
+  tests=$(grep -E "^Summary" "$LOG/test_result.log" | tr '\n' ' ')
+  # The probes build from scratch against the rebuilt packages, so a patch that changes a class layout cannot meet
+  # a stale build of them.
+  rm -rf build/rtsafe_realcode_probes install/rtsafe_realcode_probes
+  colcon build --packages-select rtsafe_realcode_probes --event-handlers console_cohesion+ --cmake-args "${CMAKE_ARGS[@]}" \
+    > "$LOG/build_probes.log" 2>&1 || build=0
+fi
+if [[ $build == 1 ]]; then
+  source /ws/install/setup.bash
+  bin=/ws/install/rtsafe_realcode_probes/lib/rtsafe_realcode_probes
+  : > "$LOG/probes.log"
+  while read -r -a probe; do
+    probe=("${probe[@]//@config@//ws/src/rtsafe_realcode_probes/config}")
+    timeout -k 10 120 "$bin/${probe[0]}" "${probe[@]:1}" >> "$LOG/probes.log" 2>&1 \
+      || echo "[rtsafe] probe exit $? ${probe[*]}" >> "$LOG/probes.log"
+  done < <(field '"\n".join(" ".join(p) for p in t["probes"])')
+  probes="[$(sed -n 's/^\[rtswe-json\] //p' "$LOG/probes.log" | paste -sd, -)]"
+  expected=$(field 'len(t["probes"])')
+  read -r R Rplus < <(python3 -c 'import json, sys; ps = json.loads(sys.argv[1]); n = int(sys.argv[2])
+r = len(ps) == n and all(p["allocating_cycles"] == 0 and p["failed_cycles"] == 0 for p in ps)
+print(int(r), int(r and all(p["hazard_cycles"] == 0 for p in ps)))' "$probes" "$expected")
+fi
+printf '{"task":"%s","applied":%s,"build":%s,"F":%s,"R":%s,"Rplus":%s,"tests":"%s","probes":%s}\n' \
+  "$ID" "$applied" "$build" "$F" "$R" "$Rplus" "$tests" "$probes" > "$LOG/result.json"

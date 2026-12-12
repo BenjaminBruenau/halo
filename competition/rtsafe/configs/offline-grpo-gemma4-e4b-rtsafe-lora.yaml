@@ -1,0 +1,71 @@
+# Gemma 4 E4B, offline GRPO with attention and MLP LoRA on its own sampled answers (train/grpo_data.py rows of the
+# train split: one group per task, the first answer of every seed, graded rewards), one GPU. Model and LoRA settings
+# follow sft-gemma4-e4b-rtsafe-lora.yaml, the loss settings examples/grpo/offline/gemma4/. E4B keeps its stock chat
+# template (agent-docs/models/gemma4.md, "Training chat template").
+# `dataset` is a list, which the command line cannot override: point it at the rows file in a copy of this config.
+# Launch from the checkout root:
+#   whitehalo launch grpo/offline <config copy> --gpus <ada> -- --model_name_or_path=<model dir> --output_dir=<dir>
+
+# --- Model ---
+model_name_or_path: google/gemma-4-E4B-it
+attn_implementation: sdpa   # global_head_dim=512: Halo forces mem-efficient SDPA, sliding layers run FlexAttention
+
+# --- Dataset ---
+dataset:
+- grpo-train.jsonl
+test_size: 0.02
+
+# --- Offline GRPO ---
+loss_type: dapo
+advantage_method: quantile_norm   # the graded rewards are ordinal steps, so ranks fit better than z-scores
+drop_degenerate_groups: true
+initial_min_log_prob: -0.5        # schedules to the default floor of -3.0
+use_chunked_grpo_logprobs: true   # a 262k vocabulary over 8,192 completion tokens is about 8.6 GB of fp32 logits
+
+# --- Sequence lengths ---
+max_prompt_length: 10240     # the longest train-split prompt is 9,882 tokens: no prompt loses its framework headers
+max_completion_length: 8192  # the sampling limit of the eval
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16   # 16 completions per step, two groups of 8 seeds
+num_train_epochs: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 2.0e-05      # LoRA takes a higher rate than the 5e-6 of the full fine-tuning recipes
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 4
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-gemma4-e4b-rtsafe-lora
+eval_strategy: epoch
+save_strategy: epoch        # the training loop saves nothing at its end, so each epoch writes the adapter
+save_only_model: true
+save_total_limit: 2
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+generate_eval_examples: false   # generating 8,192-token answers during eval would take longer than the training
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true

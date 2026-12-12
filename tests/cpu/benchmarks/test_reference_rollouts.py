@@ -11,7 +11,7 @@ import pytest
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
-from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
+from halo.data.collators.offline_grpo import ASSISTANT_SPANS_COLUMN, OfflineGRPODataCollatorWithPadding
 from halo.data.sources.loading import load_dataset_from_source
 from halo.trainers.grpo.offline.group_rows import tokenize_offline_grpo_rows
 from scripts.benchmarks.reference import recording, rollouts
@@ -162,7 +162,7 @@ def _collated_group(directory: Path, tokenizer) -> dict:
     train = load_dataset_from_source(str(directory / CANONICAL_FILE))["train"].select(range(1))
     rendered = [render(dict(row), tokenizer, None, None) for row in train]
     columns = tokenize_offline_grpo_rows(
-        {key: [row[key] for row in rendered] for key in ("prompt", "completions", "rewards")},
+        {key: [row[key] for row in rendered] for key in ("prompt", "completions", "rewards", ASSISTANT_SPANS_COLUMN)},
         list(range(len(rendered))),
         processing_class=tokenizer,
         max_prompt_length=512,

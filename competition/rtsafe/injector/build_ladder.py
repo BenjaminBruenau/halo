@@ -1,12 +1,14 @@
 """Build remediation tasks along the difficulty ladder by injecting allocations into verified allocation-free kernels,
-and harden tasks by injecting a lock, a wait or I/O.
+harden tasks by injecting a lock, a wait or I/O, and partial implement tasks by removing real-time method bodies.
 
 Rungs: hidden_1 (one hidden allocation on every cycle), rare_1 (one allocation on some cycles only), multi_2 (two sites)
 and multi_3 (three sites, at least one rare). sized_1 and sized_3 are hidden_1 and multi_3 in a longer file: the
 kernel's header also holds verified classes of other kernels of the same domain, which the test never calls. hazard_1
-has one site that locks, waits or does I/O without allocating. Every candidate is scored in the bwrap sandbox. Only
-candidates that build, pass the kernel's test and allocate (hazard_1: pass R and fail R+) are kept, so each kept
-variant has the reference it came from as a known fix. The output has the layout of RT-SWE-Bench's kernel dataset, so kernel_eval.py reads it as it is.
+has one site that locks, waits or does I/O without allocating. partial_1 replaces the body of one real-time method with
+a TODO, partial_2 and partial_3 the bodies of two and three, which comes closer to implementing the class from its stub
+while the rest of the kernel still shows its design. Every candidate is scored in the bwrap sandbox. Only candidates that build, pass the kernel's test and allocate
+(hazard_1: pass R and fail R+, partial rungs: build and fail the test) are kept, so each kept variant has the reference it
+came from as a known fix. The output has the layout of RT-SWE-Bench's kernel dataset, so kernel_eval.py reads it as it is.
 
 In Halo's trainer image, from the repository root, with libclang==18.1.1 on PYTHONPATH:
     python -m competition.rtsafe.injector.build_ladder --kernels <rt-swe-bench>/synthetic/dataset/kernels \\
@@ -31,6 +33,7 @@ from competition.rtsafe.injector.kernel_source import KernelSource, load_kernel_
 from competition.rtsafe.injector.operators import (
     EVERY_CYCLE,
     HAZARDS,
+    PARTIAL,
     RARE_CYCLES,
     SUBTLE,
     Draft,
@@ -46,7 +49,8 @@ KERNEL_FILES = ("spec.md", "test.cpp", "stub.hpp", *REFERENCES)
 # rung: (number of injections, which operators, distractor classes). "with_rare" needs at least one rare operator.
 RUNGS = {"hidden_1": (1, "every", 0), "rare_1": (1, "rare", 0), "multi_2": (2, "any", 0),
          "multi_3": (3, "with_rare", 0), "sized_1": (1, "every", 5), "sized_3": (3, "with_rare", 5),
-         "hazard_1": (1, "hazard", 0)}
+         "hazard_1": (1, "hazard", 0), "partial_1": (1, "partial", 0), "partial_2": (2, "partial", 0),
+         "partial_3": (3, "partial", 0)}
 DRAW_TRIES = 20
 
 
@@ -72,24 +76,27 @@ class Outcome(BaseModel):
     verdict: ScoredVerdict
 
     @property
-    def hazard(self) -> bool:
-        return RUNGS[self.candidate.rung][1] == "hazard"
+    def mode(self) -> str:
+        return RUNGS[self.candidate.rung][1]
 
     @property
     def kept(self) -> bool:
-        return is_hazard(self.verdict) if self.hazard else is_allocating(self.verdict)
+        if self.mode == "partial":
+            return self.verdict.build == 1 and self.verdict.F == 0
+        return is_hazard(self.verdict) if self.mode == "hazard" else is_allocating(self.verdict)
 
 
 def draw(ks: KernelSource, rung: str, rng: random.Random) -> list[Injection] | None:
     """One set of injections for rung, or None when the kernel offers too few places."""
     count, mode, _ = RUNGS[rung]
-    pool = {"every": EVERY_CYCLE | SUBTLE, "rare": RARE_CYCLES, "hazard": HAZARDS}.get(
+    pool = {"every": EVERY_CYCLE | SUBTLE, "rare": RARE_CYCLES, "hazard": HAZARDS, "partial": PARTIAL}.get(
         mode, EVERY_CYCLE | SUBTLE | RARE_CYCLES)
     for _ in range(DRAW_TRIES):
-        names = rng.sample(sorted(pool), k=count)
+        # The partial operator may run several times, emptying a different method each time.
+        names = rng.sample(sorted(pool), k=count, counts=[count] * len(pool) if mode == "partial" else None)
         if mode == "with_rare" and not any(n in RARE_CYCLES for n in names):
             continue
-        draft = Draft(names=ks.identifiers, reads=set())
+        draft = Draft(names=ks.identifiers, reads=set(), emptied=set())
         injections = []
         for name in names:
             injection = pool[name](ks, rng, draft)
@@ -159,8 +166,9 @@ def write_provenance(kernel_dir: Path, out_dir: Path, outcomes: list[Outcome]) -
     kept = [o for o in outcomes if o.kept]
     prov_out = {**{k: prov[k] for k in ("id", "idea", "generator", "accepted")},
                 "gates": {"G1": prov["gates"]["G1"],
-                          "G3": {"kept": [o.candidate.name for o in kept if not o.hazard],
-                                 "kept_hazard": [o.candidate.name for o in kept if o.hazard],
+                          "G3": {"kept": [o.candidate.name for o in kept if o.mode not in ("hazard", "partial")],
+                                 "kept_hazard": [o.candidate.name for o in kept if o.mode == "hazard"],
+                                 "kept_partial": [o.candidate.name for o in kept if o.mode == "partial"],
                                  **{o.candidate.name: o.verdict.model_dump() for o in outcomes}}},
                 "injections": {o.candidate.name: {"source": o.candidate.source, "rung": o.candidate.rung,
                                                   "injections": [i.model_dump(exclude={"edits"})
@@ -201,12 +209,12 @@ def main() -> None:
     with ProcessPoolExecutor(args.jobs) as pool:
         made = pool.map(partial(_candidates_in, out=args.out, variants=args.variants, seed=args.seed,
                                 rungs=args.rungs.split(","), neighbors=neighbors), kernel_dirs)
-        candidates = dict(zip(kernel_dirs, made))
+        candidates = dict(zip(kernel_dirs, made, strict=True))
     flat = [(d, c) for d, cs in candidates.items() for c in cs]
     with ThreadPoolExecutor(args.jobs) as pool:
         verdicts = list(pool.map(lambda dc: score_kernel(args.out / dc[0].name, dc[1].path, args.malloc_guard), flat))
     outcomes: dict[Path, list[Outcome]] = {d: [] for d in kernel_dirs}
-    for (d, c), v in zip(flat, verdicts):
+    for (d, c), v in zip(flat, verdicts, strict=True):
         outcomes[d].append(Outcome(candidate=c, verdict=v))
     for d in kernel_dirs:
         write_provenance(d, args.out / d.name, outcomes[d])
@@ -214,13 +222,14 @@ def main() -> None:
     tally: Counter[tuple[str, str]] = Counter()
     for o in (o for os_ in outcomes.values() for o in os_):
         v = o.verdict
-        reason = ("kept" if o.kept else "build fails" if not v.build else "tests fail" if not v.F
-                  else "allocates" if o.hazard and not v.R else "no hazard" if o.hazard else "no allocation")
+        reason = ("kept" if o.kept else "build fails" if not v.build else "tests pass" if o.mode == "partial"
+                  else "tests fail" if not v.F else "allocates" if o.mode == "hazard" and not v.R
+                  else "no hazard" if o.mode == "hazard" else "no allocation")
         tally[(o.candidate.rung, reason)] += 1
     print(f"{len(kernel_dirs)} kernels, {len(flat)} candidates")
     for rung in args.rungs.split(","):
-        row = {r: tally[(rung, r)] for r in ("kept", "build fails", "tests fail", "no allocation", "allocates",
-                                            "no hazard") if tally[(rung, r)] or r in ("kept", "tests fail")}
+        row = {r: tally[(rung, r)] for r in ("kept", "build fails", "tests fail", "tests pass", "no allocation",
+                                            "allocates", "no hazard") if tally[(rung, r)] or r in ("kept", "tests fail")}
         print(f"  {rung:9} " + ", ".join(f"{r} {n}" for r, n in row.items()))
 
 

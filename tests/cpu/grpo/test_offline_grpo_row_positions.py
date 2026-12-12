@@ -11,7 +11,7 @@ import torch
 from transformers import Mistral3Config, MistralConfig
 
 from halo.configs.grpo_offline import OfflineGRPOConfig
-from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN, OfflineGRPODataCollatorWithPadding
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.models.moe.family_specs import attention_reads_row_positions
 from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin, rows_forward_densely
@@ -64,6 +64,7 @@ def test_a_left_padded_row_scores_as_it_does_alone(name):
         {
             "prompt_input_ids": document[:prompt],
             "completion_input_ids": document[prompt:],
+            COMPLETION_LOSS_MASK_COLUMN: [1] * len(document[prompt:]),
             "group_id": 0,
             "group_size": 2,
             "advantage": 1.0,

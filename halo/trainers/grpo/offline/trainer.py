@@ -38,6 +38,7 @@ from trl.trainer.utils import disable_dropout_in_model, selective_log_softmax
 from halo.callbacks.variable_scheduler import VariableSchedulerCallback
 from halo.configs.grpo_offline import OfflineGRPOConfig
 from halo.data.collators.offline_grpo import (
+    COMPLETION_LOSS_MASK_COLUMN,
     REF_PER_TOKEN_LOGPS_COLUMN,
     VISION_INPUTS_KEY,
     OfflineGRPOCPDataCollatorWithPadding,
@@ -219,6 +220,7 @@ class OfflineGRPOTrainer(
             getattr(model, "config", None),
             getattr(model, "generation_config", None),
             is_vlm=is_vlm,
+            allow_masked_turns=not parallelism_config.is_pp_mode,
         )
 
         self.ref_model = self._kl_reference(model, ref_model, self.beta, self.parallelism_config, peft_config)
@@ -347,7 +349,7 @@ class OfflineGRPOTrainer(
         """Each row's supervised-token count, as the loss counts it: from the full-row labels every CP rank holds."""
         if self.parallelism_config.is_cp_mode:
             return loss_token_counts_per_row(batch["labels"]).float()
-        return batch["completion_attention_mask"].sum(dim=1, dtype=torch.float32)
+        return batch[COMPLETION_LOSS_MASK_COLUMN].sum(dim=1, dtype=torch.float32)
 
     def training_step(self, model, inputs, num_items_in_batch=None):
         """Refuses a micro-batch the train loop hands no step share, which would normalize over its own rows alone."""
@@ -371,7 +373,7 @@ class OfflineGRPOTrainer(
         if self.parallelism_config.is_cp_mode:
             return self._compute_cp_loss_inner(model, inputs, normalizer)
         input_ids, attention_mask, logits_to_keep, vision_inputs = self._joined_rows(inputs)
-        completion_mask = inputs["completion_attention_mask"]
+        completion_mask = inputs[COMPLETION_LOSS_MASK_COLUMN]
         advantages = inputs["advantage"]  # [B], pre-computed at tokenization (no gather needed)
         logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep, vision_inputs)
 

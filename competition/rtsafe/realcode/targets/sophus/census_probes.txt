@@ -1,0 +1,7 @@
+so2 sophus_probe so2 200
+se2 sophus_probe se2 200
+so3 sophus_probe so3 200
+se3 sophus_probe se3 200
+rxso3 sophus_probe rxso3 200
+sim3 sophus_probe sim3 200
+interpolate_se3 sophus_probe interpolate_se3 200

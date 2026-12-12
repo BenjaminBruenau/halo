@@ -8,6 +8,7 @@ from collections import UserDict
 import pytest
 import torch
 
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.metrics import token_metrics
@@ -119,15 +120,17 @@ def test_extract_grpo_tool_mask_bool_dtype():
     assert int(_extract(None, inputs)) == 3
 
 
-def test_extract_offline_grpo_completion_attention_mask():
-    # Offline GRPO emits prompt_*/completion_* tensors; the loss reduces over completion_attention_mask.
+def test_extract_offline_grpo_completion_loss_mask():
+    # Offline GRPO emits prompt_*/completion_* tensors; the loss reduces over completion_loss_mask, which leaves out
+    # the tool turns that completion_attention_mask still attends to.
     inputs = {
         "prompt_input_ids": torch.zeros(2, 4, dtype=torch.long),
         "prompt_attention_mask": torch.ones(2, 4, dtype=torch.long),
         "completion_input_ids": torch.zeros(2, 3, dtype=torch.long),
         "completion_attention_mask": torch.tensor([[1, 1, 0], [1, 1, 1]]),
+        COMPLETION_LOSS_MASK_COLUMN: torch.tensor([[1, 0, 0], [1, 1, 1]]),
     }
-    assert int(_extract(None, inputs)) == 5
+    assert int(_extract(None, inputs)) == 4
 
 
 def test_extract_skips_sequence_level_labels():

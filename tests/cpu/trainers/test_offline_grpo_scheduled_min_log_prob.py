@@ -9,6 +9,7 @@ import pytest
 import torch
 
 from halo.callbacks.variable_scheduler import VariableSchedulerCallback
+from halo.data.collators.offline_grpo import COMPLETION_LOSS_MASK_COLUMN
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 
 _CONFIG_START = -2.3
@@ -25,6 +26,7 @@ def _inputs(batch=2, prompt_len=3, completion_len=4):
         "prompt_attention_mask": torch.ones(batch, prompt_len, dtype=torch.long),
         "completion_input_ids": torch.zeros(batch, completion_len, dtype=torch.long),
         "completion_attention_mask": torch.ones(batch, completion_len, dtype=torch.long),
+        COMPLETION_LOSS_MASK_COLUMN: torch.ones(batch, completion_len, dtype=torch.long),
         "advantage": torch.zeros(batch),
     }
 

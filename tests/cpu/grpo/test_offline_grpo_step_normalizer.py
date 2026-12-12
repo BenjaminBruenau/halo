@@ -15,6 +15,7 @@ from torch import nn
 from transformers import Trainer, TrainerCallback
 
 from halo.data.collators.offline_grpo import (
+    COMPLETION_LOSS_MASK_COLUMN,
     REF_PER_TOKEN_LOGPS_COLUMN,
     OfflineGRPOCPDataCollatorWithPadding,
     OfflineGRPODataCollatorWithPadding,
@@ -54,6 +55,7 @@ def _rows(lengths: list[int], group_sizes: list[int] = GROUP_SIZES) -> list[dict
         {
             "prompt_input_ids": [ROW_TOKEN + row],
             "completion_input_ids": [60 + position for position in range(length)],
+            COMPLETION_LOSS_MASK_COLUMN: [1] * length,
             "group_id": row if size == 1 else 100 + size,
             "group_size": size,
             "advantage": 1.0 - 0.5 * row,
@@ -292,7 +294,7 @@ def _window_objective(model, window: list[dict], loss_type: str) -> torch.Tensor
     """The step's REINFORCE objective over all its rows from full-vocabulary log-probs, one denominator per window."""
     numerator = denominator = 0.0
     for batch in window:
-        mask = batch["completion_attention_mask"].float()
+        mask = batch[COMPLETION_LOSS_MASK_COLUMN].float()
         weight = batch["group_size"].float().reciprocal()
         tokens = -completion_logps(model, batch) * batch["advantage"].float().unsqueeze(1) * mask
         if loss_type == "grpo":

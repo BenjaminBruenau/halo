@@ -30,15 +30,20 @@ class TaskDifficulty(BaseModel):
         return "always" if self.solved == 1 else "never" if self.solved == 0 else "sometimes"
 
 
-def task_difficulty(seed_dirs: list[Path]) -> list[TaskDifficulty]:
-    """One record per task id found in any seed's results.jsonl."""
+def load_results(seed_dirs: list[Path]) -> dict[str, list[TaskResult]]:
+    """Every seed's result of each task, by task id."""
     by_task: dict[str, list[TaskResult]] = defaultdict(list)
     for seed_dir in seed_dirs:
         for line in (seed_dir / "results.jsonl").read_text().splitlines():
             result = TaskResult.model_validate_json(line)
             by_task[result.task.id].append(result)
+    return by_task
+
+
+def task_difficulty(seed_dirs: list[Path]) -> list[TaskDifficulty]:
+    """One record per task id found in any seed's results.jsonl."""
     out = []
-    for task_id, results in sorted(by_task.items()):
+    for task_id, results in sorted(load_results(seed_dirs).items()):
         task = results[0].task
         firsts = [r.attempts[0].verdict for r in results]
         out.append(TaskDifficulty(id=task_id, kernel=task.kernel, kind=task.kind, group=task.group,

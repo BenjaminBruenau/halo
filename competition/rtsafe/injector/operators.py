@@ -2,8 +2,10 @@
 method allocates, in a way a reader has to look for: a copy behind a getter or a parameter type, a log message built
 before its level check, a string-keyed map, a history buffer that grows only on early cycles. Each hazard operator
 makes one real-time method lock, wait or do I/O without allocating, which R+ rejects and R does not: a mutex around
-the method, a RealtimeBox call that waits for its mutex, a rare diagnostic print. The verifier keeps only results
-that still pass the test and show the intended fault, so an operator may propose an edit that turns out wrong."""
+the method, a RealtimeBox call that waits for its mutex, a rare diagnostic print. The partial operator replaces the
+body of one real-time method with a TODO, for implement tasks on an otherwise complete kernel, and may run several
+times on one kernel. The verifier keeps only
+results that show the intended fault, so an operator may propose an edit that turns out wrong."""
 
 import random
 import re
@@ -41,10 +43,12 @@ class Injection(BaseModel):
 
 
 class Draft(BaseModel):
-    """What the injections of one variant have taken so far: member names and the starts of rewritten reads."""
+    """What the injections of one variant have taken so far: member names, the starts of rewritten reads and the
+    methods whose body became a TODO."""
 
     names: set[str]
     reads: set[int]
+    emptied: set[str]
 
 
 def _fresh(draft: Draft, candidates: list[str]) -> str:
@@ -319,6 +323,22 @@ def debug_print_rare(ks: KernelSource, rng: random.Random, draft: Draft) -> Inje
                      site=f"{method.name} prints {value} to stderr every {THROTTLE}th call")
 
 
+def todo_body(ks: KernelSource, rng: random.Random, draft: Draft) -> Injection | None:
+    """The body of one real-time method with at least two statements replaced by a TODO that returns a default
+    value. Methods that return a reference are left alone, because no default value exists for them, and so are
+    methods an earlier injection of the variant emptied."""
+    methods = [m for m in _rt_methods(ks, static_ok=True)
+               if len(m.statements) >= 2 and "&" not in m.result and m.name not in draft.emptied]
+    if not methods:
+        return None
+    method = rng.choice(methods)
+    draft.emptied.add(method.name)
+    body = "\n    // TODO: implement.\n" + ("" if method.result == "void" else "    return {};\n")
+    return Injection(op="todo_body", method=method.name, rare=False,
+                     edits=[Edit(start=method.body_start, end=method.body_end, text=f"{body}  ".encode())],
+                     members=[], includes=[], site=f"the body of {method.name} is a TODO")
+
+
 Operator = Callable[[KernelSource, random.Random, Draft], Injection | None]
 EVERY_CYCLE: dict[str, Operator] = {
     "getter_copy": getter_copy,
@@ -343,12 +363,14 @@ HAZARDS: dict[str, Operator] = {
     "box_blocking_call": box_blocking_call,
     "debug_print_rare": debug_print_rare,
 }
+# Real-time methods left to implement, one per use of the operator: the test must fail.
+PARTIAL: dict[str, Operator] = {"todo_body": todo_body}
 
 
 def overlaps(injections: list[Injection]) -> bool:
     """Whether two replacements touch the same bytes, for example a read rewritten inside another one's subscript."""
     spans = sorted((e.start, e.end) for inj in injections for e in inj.edits if e.end > e.start)
-    return any(a[1] > b[0] for a, b in zip(spans, spans[1:]))
+    return any(a[1] > b[0] for a, b in zip(spans, spans[1:], strict=False))
 
 
 def render(ks: KernelSource, injections: list[Injection]) -> bytes:

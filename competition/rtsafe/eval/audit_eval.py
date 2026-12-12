@@ -1,12 +1,13 @@
-"""TA, the audit: the model lists the heap allocations that happen while update() of a real controller runs, given the
+"""The audit: the model lists the heap allocations that happen while update() of a real controller runs, given the
 files the task's reference touches, with line numbers. Its list is compared with the sites malloc-guard recorded on the
 unpatched code (the task's oracle.txt). Two measures: by line, a recorded site in the repository counts as found when a
 listed site names the same file and a line at most LINE_SLACK away. By function, a recorded site counts as found when a
 listed site names its function. Sites that malloc-guard attributes to a library header (an inlined allocation) count
 only by function.
 
-On the host, from the repository root (Docker reads the files from the benchmark image):
-    VLLM_SERVER_URL=... python3 -m competition.rtsafe.eval.audit_eval --benchmark <rt-swe-bench> \\
+In Halo's image (it needs the openai package), from the repository root, with tasks exported by
+competition.rtsafe.eval.repo_tasks on the host:
+    VLLM_SERVER_URL=... python -m competition.rtsafe.eval.audit_eval --tasks <tasks.jsonl> \\
         --model <served name> --seeds 0,1,2 --out <dir>
 """
 
@@ -20,7 +21,7 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from competition.rtsafe.eval.client import chat, request_seed
-from competition.rtsafe.eval.repo_tasks import DESIGN_HALF, AllocationSite, RepoTask, load_repo_task, numbered
+from competition.rtsafe.eval.repo_tasks import AllocationSite, RepoTask, load_exported, numbered
 
 LINE_SLACK = 2
 JSON_BLOCK = re.compile(r"```json\s*\n(.*?)```", re.S)
@@ -97,10 +98,9 @@ def parse_listed(reply: str) -> list[ListedSite] | None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--benchmark", type=Path, required=True, help="RT-SWE-Bench checkout")
+    parser.add_argument("--tasks", type=Path, required=True, help="tasks exported by repo_tasks, JSON lines")
     parser.add_argument("--model", required=True)
     parser.add_argument("--seeds", default="0,1,2")
-    parser.add_argument("--tasks", default=",".join(DESIGN_HALF))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--server-url", default=os.environ.get("VLLM_SERVER_URL"))
     parser.add_argument("--rescore", action="store_true", help="report on the saved answers in --out, no model calls")
@@ -116,12 +116,12 @@ def main() -> None:
 
 
 def ask(args: argparse.Namespace) -> list[AuditAnswer]:
-    tasks = [load_repo_task(args.benchmark / "tasks" / t) for t in args.tasks.split(",")]
+    tasks = load_exported(args.tasks)
     jobs = [(t, int(s)) for t in tasks for s in args.seeds.split(",")]
 
     def one(job: tuple[RepoTask, int]) -> AuditAnswer:
         task, seed = job
-        reply, _, _ = chat(args.server_url, args.model, build_messages(task), request_seed(seed, f"audit/{task.id}"))
+        reply = chat(args.server_url, args.model, build_messages(task), request_seed(seed, f"audit/{task.id}")).reply
         listed = parse_listed(reply)
         return AuditAnswer(task=task.id, seed=seed, reply=reply, parsed=listed is not None, listed=listed or [],
                            recorded=task.sites)

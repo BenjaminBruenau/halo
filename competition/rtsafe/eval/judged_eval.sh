@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The judged eval (D14, D59): the kernel tier eval (kernel_eval.py) in Halo's trainer image, against a model server at
+# The judged eval: the kernel tier eval (kernel_eval.py) in Halo's trainer image, against a model server at
 # $VLLM_SERVER_URL. It reports F, R and R+ (rt_safe_resolved is the headline, rt_safe_resolved_plus next to it).
 # Run from the repository root, once per seed:
 #   bash competition/rtsafe/eval/judged_eval.sh <served model name> <seed> <task dir> <output dir>

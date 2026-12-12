@@ -33,7 +33,8 @@ lora_target_modules:
 
 # --- Training ---
 # Batch 1: under packing a batch of 4 merges into one 16k-token row, and Gemma 4's 262k-token vocabulary then needs
-# a 16 GiB logits tensor (Halo applies Liger's plain cross entropy to gemma4_text, not the fused linear one).
+# a 16 GiB logits tensor (the multimodal checkpoint keeps Liger's plain cross entropy: the fused loss needs a text
+# tower checkpoint, competition/rtsafe/train/text_tower.py).
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 16
