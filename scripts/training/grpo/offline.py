@@ -54,6 +54,7 @@ from halo.trainers.grpo.offline.offline_rules import (
     forwards_rows_alone,
     reject_image_batches_cut_per_row,
     reject_offline_vlm_parallelism,
+    reject_supplied_reference_options,
     reject_unsupported_reference_input,
 )
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
@@ -183,6 +184,9 @@ def main():
             peft=wraps_in_peft_model(model_config),
         ),
         presharded=dataset_presharded,
+    )
+    reject_supplied_reference_options(
+        offline_grpo_config, ds["train"], ds["test"], peft=wraps_in_peft_model(model_config), is_vlm=is_vlm
     )
 
     # Padded batches: the CP collator right-pads full rows, the non-CP layout left-pads prompts.

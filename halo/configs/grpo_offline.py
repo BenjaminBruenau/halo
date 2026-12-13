@@ -60,6 +60,23 @@ class OfflineGRPOConfig(
     kl_beta: float = field(
         default=0.0, metadata={"help": "Coefficient of the KL penalty to the reference policy; 0 = no KL term."}
     )
+    supplied_reference_logps: bool = field(
+        default=False,
+        metadata={
+            "help": "PEFT with kl_beta > 0: read the reference log-probs from the dataset's 'ref_per_token_logps' "
+            "column (per group, one list per completion, one value per completion token) instead of forwarding the "
+            "base model at every step. They must come from exactly the base weights this run starts from. "
+            "See agent-docs/training-methods/grpo/offline.md#supplied-scores."
+        },
+    )
+    supplied_reference_tolerance: float = field(
+        default=0.03,
+        metadata={
+            "help": "With supplied_reference_logps: the largest mean absolute difference, in nats per trained token, "
+            "between the supplied scores and the trainer's own on a few rows scored before the first step. Above it "
+            "the run stops."
+        },
+    )
     disable_dropout: bool = field(default=True, metadata={"help": "Whether to disable dropout in the model."})
     advantage_method: Literal["z_norm", "minmax", "quantile_norm", "quantile_uniform", "robust"] = field(
         default="quantile_norm",
@@ -135,6 +152,12 @@ class OfflineGRPOConfig(
                     f"and negative values are silent no-ops."
                 )
         require_finite(owner, ge=0, why=" (0 = no KL term)", kl_beta=self.kl_beta)
+        require_finite(owner, gt=0, supplied_reference_tolerance=self.supplied_reference_tolerance)
+        if self.supplied_reference_logps and self.kl_beta == 0:
+            raise ValueError(
+                "supplied_reference_logps feeds the KL term, which kl_beta: 0 switches off, so the scores would never "
+                "be read. Set kl_beta above 0, or drop supplied_reference_logps."
+            )
         # A floor at or above 0 clamps every negative-advantage token to that constant, zeroing their gradient.
         require_finite(
             owner,

@@ -1,5 +1,5 @@
 """The answers kernel_eval.py runs stored, grouped by task and limited to one split of the kernels: the input of the
-training-row builders (sft_data.py, grpo_data.py). Each --set names a task root, then the seed folders that ran on it.
+builder of offline GRPO rows (grpo_data.py). Each --set names a task root, then the seed folders that ran on it.
 The task root decides which tasks count: answers to tasks it does not hold (for example of kernels left out of a newer
 set) are skipped and counted."""
 

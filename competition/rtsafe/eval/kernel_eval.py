@@ -210,13 +210,17 @@ def load_tasks(root: Path) -> list[Task]:
     return tasks
 
 
+def task_text(task: Task) -> str:
+    """The task and its specification, without the starting file. The framework headers, the same for every framework
+    task, open it, so the server's prefix cache holds them once for all requests in flight."""
+    text = f"{TASK_TEXT[task.kind]}\n\nspec.md:\n```markdown\n{(task.kernel_dir / 'spec.md').read_text().rstrip()}\n```"
+    if uses_framework(task.start.read_text()):
+        text = f"The project's framework headers, which kernel.hpp includes:\n\n{framework_headers()}\n\n{text}"
+    return text
+
+
 def build_messages(task: Task, condition: str) -> list[dict[str, str]]:
-    """The framework headers, the same for every framework task, open the user message, so the server's prefix cache
-    holds them once for all requests in flight."""
-    spec, start = (task.kernel_dir / "spec.md").read_text().rstrip(), task.start.read_text().rstrip()
-    user = f"{TASK_TEXT[task.kind]}\n\nspec.md:\n```markdown\n{spec}\n```\n\nkernel.hpp:\n```cpp\n{start}\n```"
-    if uses_framework(start):
-        user = f"The project's framework headers, which kernel.hpp includes:\n\n{framework_headers()}\n\n{user}"
+    user = f"{task_text(task)}\n\nkernel.hpp:\n```cpp\n{task.start.read_text().rstrip()}\n```"
     return [{"role": "system", "content": SYSTEM + (SYSTEM_RT if condition == "C1" else "")},
             {"role": "user", "content": user}]
 

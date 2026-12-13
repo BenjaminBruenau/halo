@@ -2,11 +2,13 @@
 # Inside the mining image (called by evaluate.sh): apply the task's base patch (optional, it makes the start state the
 # model saw, as RT-SWE-Bench's base.diff does), then a patch, then the task's hidden tests (tests.diff, optional, like
 # SWE-bench's test patch), rebuild the task's packages, run their tests (F) and the task's probes (R: no allocation in
-# any guarded cycle, R+: R and no lock, wait, sleep, I/O or free either), and write <log dir>/result.json.
+# any guarded cycle, R+: R and no lock, wait, sleep, I/O or free either), and write <log dir>/result.json. A probe that
+# stops early or reports a wrong result in a cycle is a failed test, so F is 0 then.
 #   score_task.sh <task dir> <patch.diff | none> <log dir>
 # task.json fields used here: id, repo (folder under /ws/src), base_patch (optional), rebuild (packages to build, in
 # order), tests (pairs of package and ctest regex), probes (each a probe binary and its arguments, where @config@
-# stands for the probes' config folder, as in census_probes.txt).
+# stands for the probes' config folder, as in census_probes.txt. Without probes R and R+ stay 0), guard (optional:
+# "allocations" for a loop that locks or prints outside the task's code too, then R+ is null and R decides).
 # BUILD_NAMED_TESTS=1: of the packages with tests in task.json, build only the libraries and those tests' programs. A
 # header-only library with a hundred test programs otherwise compiles them all for every patch, to run a handful.
 # Four compilers at once and no load limit, so many patches can be scored side by side.
@@ -24,13 +26,16 @@ read -r -a REBUILD <<< "$(field '" ".join(t["rebuild"])')"
 # The build outputs of a CMake package in its build folder $1 that the tests matching the regex $2 need.
 named_targets() {
   python3 - "$1" "$2" <<'EOF'
-import json, os, re, subprocess, sys
+import os, re, subprocess, sys
+from pathlib import Path
 
 build, regex = sys.argv[1:]
-run = lambda *cmd: subprocess.run(cmd, cwd=build, capture_output=True, text=True, check=True).stdout
-tests = json.loads(run("ctest", "--show-only=json-v1"))["tests"]
-programs = {os.path.relpath(t["command"][0], build) for t in tests if re.search(regex, t["name"])}
-linked = [line.rsplit(": ", 1) for line in run("ninja", "-t", "targets", "all").splitlines() if "_LINKER__" in line]
+# From CMake's test files, because ctest names no program that is not built yet.
+programs = {os.path.relpath(f.parent / program, build) for f in Path(build).rglob("CTestTestfile.cmake")
+            for name, program in re.findall(r'^add_test\((?:\[=*\[)?(.+?)(?:\]=*\])? "([^"]+)"', f.read_text(), re.M)
+            if re.search(regex, name)}
+targets = subprocess.run(["ninja", "-t", "targets", "all"], cwd=build, capture_output=True, text=True, check=True).stdout
+linked = [line.rsplit(": ", 1) for line in targets.splitlines() if "_LINKER__" in line]
 print(*[out for out, rule in linked if "_LIBRARY_LINKER__" in rule or out in programs])
 EOF
 }
@@ -75,13 +80,16 @@ if [[ $build == 1 ]]; then
     cat "$LOG/test_result.last" >> "$LOG/test_result.log"
   done < <(field '"\n".join(f"{p} {r}" for p, r in t["tests"])')
   tests=$(grep -E "^Summary" "$LOG/test_result.log" | tr '\n' ' ')
+fi
+PROBES=$(field 'len(t["probes"])')
+if [[ $build == 1 && $PROBES != 0 ]]; then
   # The probes build from scratch against the rebuilt packages, so a patch that changes a class layout cannot meet
   # a stale build of them.
   rm -rf build/rtsafe_realcode_probes install/rtsafe_realcode_probes
   colcon build --packages-select rtsafe_realcode_probes --event-handlers console_cohesion+ --cmake-args "${CMAKE_ARGS[@]}" \
-    > "$LOG/build_probes.log" 2>&1 || build=0
+    > "$LOG/build_probes.log" 2>&1 || { build=0; F=0; }
 fi
-if [[ $build == 1 ]]; then
+if [[ $build == 1 && $PROBES != 0 ]]; then
   source /ws/install/setup.bash
   bin=/ws/install/rtsafe_realcode_probes/lib/rtsafe_realcode_probes
   : > "$LOG/probes.log"
@@ -91,10 +99,12 @@ if [[ $build == 1 ]]; then
       || echo "[rtsafe] probe exit $? ${probe[*]}" >> "$LOG/probes.log"
   done < <(field '"\n".join(" ".join(p) for p in t["probes"])')
   probes="[$(sed -n 's/^\[rtswe-json\] //p' "$LOG/probes.log" | paste -sd, -)]"
-  expected=$(field 'len(t["probes"])')
-  read -r R Rplus < <(python3 -c 'import json, sys; ps = json.loads(sys.argv[1]); n = int(sys.argv[2])
-r = len(ps) == n and all(p["allocating_cycles"] == 0 and p["failed_cycles"] == 0 for p in ps)
-print(int(r), int(r and all(p["hazard_cycles"] == 0 for p in ps)))' "$probes" "$expected")
+  read -r works R Rplus < <(python3 -c 'import json, sys; ps = json.loads(sys.argv[1]); n = int(sys.argv[2])
+works = len(ps) == n and all(p["failed_cycles"] == 0 for p in ps)
+r = works and all(p["allocating_cycles"] == 0 for p in ps)
+print(int(works), int(r), int(r and all(p["hazard_cycles"] == 0 for p in ps)))' "$probes" "$PROBES")
+  [[ $works == 1 ]] || F=0
 fi
+[[ $(field 't.get("guard", "")') == allocations ]] && Rplus=null
 printf '{"task":"%s","applied":%s,"build":%s,"F":%s,"R":%s,"Rplus":%s,"tests":"%s","probes":%s}\n' \
   "$ID" "$applied" "$build" "$F" "$R" "$Rplus" "$tests" "$probes" > "$LOG/result.json"

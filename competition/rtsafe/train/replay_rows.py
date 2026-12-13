@@ -29,7 +29,7 @@ from datasets import load_dataset
 from pydantic import BaseModel
 
 from competition.rtsafe.eval.client import chat, request_seed
-from competition.rtsafe.train.chat_rows import answered
+from competition.rtsafe.train.chat_rows import TrainingRow, answered
 
 MIN_CHARS, MAX_CHARS = 20, 4000
 MAX_TOKENS = 2048
@@ -45,9 +45,7 @@ class ReplayPrompt(BaseModel):
     messages: list[dict[str, str]]
 
 
-class ReplayRow(BaseModel):
-    messages: list[dict[str, str]]
-    task: str
+class ReplayRow(TrainingRow):
     source: str
     completion_tokens: int
 

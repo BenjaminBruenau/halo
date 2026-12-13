@@ -154,6 +154,34 @@ def reject_offline_cp_options(parallelism_config, ref_model, reference_mode: Ref
         )
 
 
+def reject_supplied_reference_options(args, train_dataset, eval_dataset, *, peft: bool, is_vlm: bool) -> None:
+    """COLLECTIVE where ``supplied_reference_logps`` is set, inert otherwise. Refuse a run that would not read the
+    dataset's reference scores, or whose splits do not hold them. ``peft`` is whether attention adapters wrap the
+    policy."""
+    if not args.supplied_reference_logps:
+        return
+    reason = None
+    if not peft:
+        reason = (
+            "supplied_reference_logps needs a PEFT policy: full fine-tuning scores its run-start reference once on its "
+            "own, and native expert LoRA forwards its frozen base. Set use_peft, or drop supplied_reference_logps."
+        )
+    elif is_vlm:
+        reason = "supplied_reference_logps reads text rows only. Drop it to train on image data."
+    else:
+        evaluation = eval_dataset if isinstance(eval_dataset, Mapping) else {"evaluation": eval_dataset}
+        splits = {"training": train_dataset} | {name: split for name, split in evaluation.items() if split is not None}
+        missing = [
+            name for name, split in splits.items() if REF_PER_TOKEN_LOGPS_COLUMN not in (split.column_names or ())
+        ]
+        if missing:
+            reason = (
+                f"supplied_reference_logps reads the '{REF_PER_TOKEN_LOGPS_COLUMN}' column, which these splits lack: "
+                f"{', '.join(missing)}. Add the base model's scores to every split, or drop supplied_reference_logps."
+            )
+    reject_across_ranks(reason, "Validating the supplied offline GRPO reference", exc_type=ValueError)
+
+
 def reject_encoder_decoder(model) -> None:
     """The objective scores each completion as the continuation of its prompt in one causal sequence."""
     if model.config.is_encoder_decoder:

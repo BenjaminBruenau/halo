@@ -44,6 +44,7 @@ def vlm_rows(processor, groups: list[dict] | Dataset, **map_fields) -> Dataset:
         "advantage_method": "z_norm",
         "best_completion_emphasis": 0.0,
         "drop_degenerate_groups": False,
+        "supplied_reference_logps": False,
     }
     dataset = groups if isinstance(groups, Dataset) else Dataset.from_list(groups)
     rows, _ = tokenize_offline_splits(

@@ -11,8 +11,10 @@ import json
 import random
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 from openai import OpenAI, RateLimitError
 from openai.types import CompletionUsage
@@ -26,6 +28,8 @@ CHARS_PER_TOKEN = 3
 # period after a rate-limit refusal, with jitter so that waiting workers do not all come back at once.
 RATE_LIMIT_PERIOD_SECONDS = 60
 RATE_LIMIT_ATTEMPTS = 10
+
+Reply = TypeVar("Reply")
 
 
 class Price(BaseModel):
@@ -70,7 +74,8 @@ def cost(price: Price, usage: CompletionUsage) -> float:
 class Budget:
     """Thread-safe: generator workers share one instance."""
 
-    def __init__(self, config: BudgetConfig, ledger: Path, client: OpenAI) -> None:
+    def __init__(self, config: BudgetConfig, ledger: Path, client: OpenAI | None = None) -> None:
+        """client is the one chat() asks. run() takes a request to any provider."""
         if config.stop_at_usd > config.cap_usd:
             raise ValueError(f"stop_at_usd {config.stop_at_usd} exceeds cap_usd {config.cap_usd}")
         self.config = config
@@ -83,10 +88,27 @@ class Budget:
 
     def chat(self, model: str, messages: list[dict[str, str]], max_tokens: int, temperature: float, top_p: float,
              purpose: str, extra_body: dict[str, object] | None = None) -> ChatCompletion:
-        """One paid completion. Raises BudgetExhausted before sending when its worst case could cross stop_at_usd.
-        extra_body carries options the OpenAI API does not name, such as a model's thinking switch."""
+        """One paid completion. extra_body carries options the OpenAI API does not name, such as a model's thinking
+        switch."""
+        def send() -> ChatCompletion:
+            for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
+                try:
+                    return self.client.chat.completions.create(
+                        model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, top_p=top_p,
+                        extra_body=extra_body)
+                except RateLimitError:
+                    if attempt == RATE_LIMIT_ATTEMPTS:
+                        raise
+                    time.sleep(RATE_LIMIT_PERIOD_SECONDS * (1 + random.random() / 2))
+
+        return self.run(model, purpose, len(json.dumps(messages)), max_tokens, send, lambda response: response.usage)
+
+    def run(self, model: str, purpose: str, prompt_chars: int, max_tokens: int, send: Callable[[], Reply],
+            usage_of: Callable[[Reply], CompletionUsage]) -> Reply:
+        """Send one paid request and put its price into the ledger. Raises BudgetExhausted before sending when its worst
+        case could cross stop_at_usd."""
         price = self.config.prices[model]
-        prompt_estimate = len(json.dumps(messages)) // CHARS_PER_TOKEN
+        prompt_estimate = prompt_chars // CHARS_PER_TOKEN
         worst = cost(price, CompletionUsage(prompt_tokens=prompt_estimate, completion_tokens=max_tokens,
                                             total_tokens=prompt_estimate + max_tokens))
         with self._lock:
@@ -95,20 +117,11 @@ class Budget:
                                       f"up to {worst:.4f} USD, stop at {self.config.stop_at_usd} USD")
             self._reserved += worst
         try:
-            for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
-                try:
-                    response = self.client.chat.completions.create(
-                        model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, top_p=top_p,
-                        extra_body=extra_body)
-                    break
-                except RateLimitError:
-                    if attempt == RATE_LIMIT_ATTEMPTS:
-                        raise
-                    time.sleep(RATE_LIMIT_PERIOD_SECONDS * (1 + random.random() / 2))
+            response = send()
         finally:
             with self._lock:
                 self._reserved -= worst
-        usage = response.usage
+        usage = usage_of(response)
         entry = LedgerEntry(time=datetime.now().isoformat(timespec="seconds"), model=model, purpose=purpose,
                             prompt_tokens=usage.prompt_tokens, cached_tokens=cached_tokens(usage),
                             completion_tokens=usage.completion_tokens, usd=cost(price, usage))

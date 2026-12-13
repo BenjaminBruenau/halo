@@ -59,7 +59,26 @@ We strictly separate repository used for training from the ones used for testing
 The model runs on a vLLM server in Halo's vLLM image. The eval script runs in Halo's trainer image and does no
 inference: it sends each prompt to the server, builds the answer into the hidden test and scores it.
 
-You need the server's address as `VLLM_SERVER_URL`, a folder of tasks in RT-SWE-Bench's kernel layout
+The eval has three parts. The first one is the main result:
+
+| Part | What the model does |
+|---|---|
+| Agent | It works in a real C++ library as an engineer would: it searches, reads, edits, builds and runs the library's own tests. It adds features, writes functions, fixes bugs and removes allocations and locks. Some tasks need changes in several files |
+| Single answers | It gets the files and answers once, on more tasks from the same libraries |
+| Kernels | It answers once on small real-time classes |
+
+A session or an answer counts if the hidden tests pass and the code stays free of allocations, locks, waits and output in
+the real-time loop. The agent never sees the hidden tests or what the guard counted.
+
+The libraries are Sophus (rotations and poses), `control_toolbox`, `kinematics_interface` and the UR driver's controllers
+on ROS 2 Jazzy. No training row comes from them, and no kernel of the last part is in the training split. Every real-code
+task has a label for its kind, for how much its text leaves open (`ambiguity`) and for how hard it is (`difficulty`,
+measured with the untouched E4B and 12B, which are not part of the comparison).
+
+The agent thinks and calls tools, so the server needs Gemma 4's parsers and a long window. We start vLLM with
+`--reasoning-parser gemma4 --enable-auto-tool-choice --tool-call-parser gemma4 --max-model-len 131072`.
+
+You need the server's address as `VLLM_SERVER_URL`, a data folder with `agent/`, `real/` and `kernels/`
 ([TODO: the Hugging Face address of our eval set]) and these options on the eval's container, because the sandbox
 fails to start without them: `--cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined
 --security-opt apparmor=unconfined`.
@@ -68,11 +87,16 @@ From the repository root, once per seed:
 
 ```bash
 VLLM_SERVER_URL=http://<host>:<port>/v1 \
-  bash competition/rtsafe/eval/judged_eval.sh <served model name> <seed> <task dir> <output dir>
+  bash competition/rtsafe/eval/judged_eval.sh <served model name> <seed> <data dir> <output dir>
 ```
 
-The script installs `libclang==18.1.1`, builds malloc-guard and `librtplus.so` into the output folder and writes
-`summary.json` and `results.jsonl` to `<output dir>/seed_<seed>/`.
+The script first installs what Halo's image lacks: `libclang==18.1.1`, malloc-guard with our hooks, colcon, Sophus, ROS
+2 Jazzy and the three ROS libraries. That needs the internet and took 151 seconds on our machine. ROS comes from its
+package snapshot of 16 November 2026, so the versions stay the same. If ROS's server does not answer, the script says so
+and leaves the ROS tasks out of the first two parts.
+
+It writes one `summary.json` per part to `<output dir>/seed_<seed>/agent/`, `real/` and `kernels/`. The first two have a
+line per repository, kind, ambiguity and difficulty, and one for all tasks together.
 
 On your own machine, `eval/vllm_serve.sh` serves a model folder and runs one command against it, and
 `eval/run_kernel_eval.sh` runs the eval in the scorer image for each seed you name:
@@ -85,17 +109,36 @@ GPUS=0 bash competition/rtsafe/eval/vllm_serve.sh <model dir> <served name> 1 32
 
 ## Real-code tasks
 
-`realcode/` holds one folder per repository family under `targets/` (Ruckig, Q, Sophus, and the ros2_control family in
+`realcode/` holds one folder per repository family under `targets/` (Ruckig, Q, RTNeural, Sophus, and the ros2_control family in
 `realcode/` itself). Each has a Docker image at a pinned commit and probes, small programs that run the library's
 real-time calls under the guard. Coverage of the tests and probes tells us which functions run in every cycle. From
-those functions we make three kinds of tasks:
+those functions and from the files around them we make the tasks:
 
 - `partial_tasks.py` removes one function body.
 - `bug_tasks.py` changes one spot with a fixed rule, such as swapped arguments or a dropped sign. No model is involved.
+- `hazard_tasks.py` puts an allocation, a lock or a log call into a function. The tests still pass, only the guard sees it.
+- `joined_tasks.py` joins two or three of these faults in different files into one task. Each fault alone breaks it, so
+  half of the work does not count.
 - `issue_tasks.py` mines bug fixes and features from the git history.
+- `feature_writer.py` lets a strong model add a new feature to a library, with hidden tests, a real-time loop and the task
+  text. `feature_checks.py` keeps it only if the author's code passes three times, the library without it fails and the
+  tests notice at least 70% of the mistakes that fixed rules plant in it.
+- `maintainer_features.py` lets a strong model take a feature out of today's library that its maintainers added. Their
+  code is the reference and their tests are the hidden tests.
+- `report_writer.py` turns a real-time problem of a library into a task: one that its maintainers fixed, taken back out of
+  today's code, or one that the code still has.
+- `unsafe_tasks.py` starts from code for a feature that passes every test and still allocates or locks.
+- `hidden_causes.py` starts from clean code and puts back two to four separate causes of allocations, most of them inside
+  a call to another library. A strong model writes them, and each one has to pass all tests and be unsafe on its own. So an
+  answer that repairs only what shows passes the tests and stays unsafe.
+- `test_writer.py` lets a strong model write hidden tests for functions whose own tests are weak.
+- `more_cases.py` adds test cases to a task whose tests miss too many planted mistakes. The right code has to pass them
+  three times, and `task.json` names every added case.
+
+Choose a strong model for these steps that you do not compare on the tasks.
 
 `validate.sh` keeps a task only if its start state fails and the original code passes F, R and R+. Issue texts show the
-failed tests or a report written from them. They never name the changed function.
+failed tests, a report written from them or the guard's counters. They never name the changed function.
 
 To score a model, export the tasks, ask in Halo's trainer image, and score on a host with Docker:
 
@@ -107,23 +150,37 @@ python3 -m competition.rtsafe.eval.repo_files_score --benchmark <folder with tas
   --scorer competition/rtsafe/realcode/scripts/evaluate.sh --out <answers dir>
 ```
 
-The model answers with SEARCH/REPLACE edits. `--thinking` lets Gemma 4 reason first, and the server then needs
+To let it work as an agent instead, run this on a host with Docker, in a Python environment with the `openai` package:
+
+```bash
+VLLM_SERVER_URL=http://<host>:<port>/v1 python -m competition.rtsafe.realcode.agent --benchmark <folder with tasks/> \
+  --model <served name> --check tests --tools fixed --thinking --out <sessions dir>
+```
+
+`rt_swe_bench_agent.py` runs the same agent on RT-SWE-Bench's real repository tasks, scored by the benchmark's own script.
+
+For single answers the model writes SEARCH/REPLACE edits. `--thinking` lets Gemma 4 reason first, and the server then needs
 `SERVER_ARGS="--reasoning-parser gemma4"`. The task sets themselves are not in this folder. [TODO: their Hugging Face
 address]
 
 ## Make training rows
 
-Rows come only from answers the verifier passed. All commands take `--help`.
+Rows come only from answers the verifier passed, and they hold the model's own words. We ask the model in one of ten
+answer formats, drawn per task (`eval/answer_formats.py`), and its verified answer goes into the row unchanged.
+Earlier sets rewrote answers into other formats, and the E4B trained on them solved fewer held-out real-code tasks than
+its base. All commands take `--help`.
 
 | Script | Rows |
 |---|---|
 | `train/splits.py` | Splits kernels into train, dev and test by concept, so near duplicates stay on one side |
-| `train/sft_data.py` | Verified kernel answers |
-| `train/edit_rows.py` | Verified edit answers on real code, with the model's short explanation |
-| `train/agent_rows.py` | Solved agent episodes as multi-turn SFT rows or offline GRPO groups |
+| `train/kernel_bugs.py` | No rows: exports the kernel tasks and planted-bug kernels in the form of real-code tasks |
+| `train/edit_rows.py` | Verified single answers on kernels and real code, word for word |
+| `train/session_rows.py` | Whole solved agent sessions (`eval/kernel_agent.py`, `realcode/agent.py`), with tool names drawn per task |
+| `train/session_groups.py` | Offline GRPO groups from several agent sessions on one task |
+| `train/agent_rows.py` | Offline GRPO groups from episodes of RT-SWE-Bench's agent, and those episodes scored under R+ |
 | `train/grpo_data.py` | Offline GRPO groups from several answers to one task, with a graded reward |
-| `train/kernel_bugs.py` | Planted-bug kernels that score in seconds |
-| `train/replay_rows.py` | General prompts answered by the base model itself, against forgetting |
+| `train/replay_rows.py` | General prompts answered by the base model itself, with or without thinking, against forgetting |
+| `train/mix_rows.py` | One shuffled set from all of these, with a chosen share of replay rows |
 
 The injector builds its tasks in rungs of rising difficulty:
 
@@ -151,7 +208,9 @@ whitehalo launch sft <copy of a config with your rows> --gpus 0 -- \
   --model_name_or_path=<text checkpoint> --output_dir=<adapter dir>
 ```
 
-`configs/sft-gemma4-e4b-rtsafe-lora.yaml` trains the E4B and `configs/sft-gemma4-12b-rtsafe-qlora.yaml` the 12B.
+`configs/sft-gemma4-e4b-rtsafe-lora.yaml` trains the E4B on one 48 GB GPU and `configs/sft-gemma4-31b-rtsafe-lora.yaml`
+the 31B on two 80 GB GPUs, both on full bf16 weights. Whole agent sessions of up to 40,000 tokens need a larger card:
+`train/modal_sft.py` trains the 31B on one or two B200s on Modal and holds the command in its first lines.
 `configs/offline-grpo-gemma4-e4b-rtsafe-lora.yaml` runs offline GRPO on graded groups. After training,
 `scripts/after_training/merge_peft_adapters.py` merges the adapter and
 `scripts/after_training/reattach_vision_tower.py` puts the other towers back for serving.
@@ -161,10 +220,19 @@ whitehalo launch sft <copy of a config with your rows> --gpus 0 -- \
 ## Changes to Halo
 
 - Fused loss for every Gemma 4 text tower: the fused cross-entropy now applies Gemma's logit softcap, and the 12B
-  (`gemma4_unified_text`) has its own kernel spec. With it, a QLoRA step of the 31B on 13,600-token rows peaks at 39 GB
-  on one RTX 6000 Ada. Without it the same step runs out of the card's 48 GB.
+  (`gemma4_unified_text`) has its own kernel spec. With it, a LoRA step of the 31B on full bf16 weights and
+  10,800-token rows just fits on two 80 GB A100s, with about 2 GB left on the fuller card. The logits it avoids would
+  take 11 GB more.
 - Offline GRPO on multi-turn completions: the loss now covers only the assistant's own turns. Before, it also trained
   the model to write the tool results, which were 15.5% of the completion tokens in the 16 agent groups we checked.
+- Offline GRPO with LoRA can read the KL reference from the dataset (`supplied_reference_logps`) instead of running the
+  base model at every step. `scripts/before_training/score_offline_grpo_reference.py` asks a vLLM server for the scores.
+  On 47 groups of agent sessions (E4B, one RTX 6000 Ada, one run each) training took 411 s instead of 511 s.
+
+- Faster attention for Gemma 4's long rows: its global layers have heads 512 wide, which no flash kernel takes, so rows
+  past a 2 GiB score budget ran on a slow kernel. They now run as matmuls in tiles that skip the masked half and save no
+  scores (`halo/models/attention/sdpa_flex_sliding.py`). On one B200, four steps of 31B LoRA SFT on rows of up to 40,638
+  tokens took 159 s instead of 350 s, with a mean loss of 0.2178 and 0.2179 (one run each).
 
 ## Check the verifier
 
@@ -176,7 +244,7 @@ python -m competition.rtsafe.scorer.check_stored_verdicts --kernels <rt-swe-benc
   --malloc-guard /opt/malloc_guard --out <results.jsonl>
 ```
 
-It exits with status 1 when any verdict differs. On 11 December 2026 all 521 stored verdicts matched.
+It exits with status 1 when any verdict differs. On 12 December 2026 all 521 stored verdicts matched.
 
 ## What it builds on
 
@@ -184,5 +252,5 @@ It exits with status 1 when any verdict differs. On 11 December 2026 all 521 sto
   kernels are in our training split. Its real repository tasks are used only for testing.
 - malloc-guard by Intrinsic (Apache-2.0), built from source at commit `cb7c4459`.
 - libclang 18.1.1 from PyPI.
-- The mined repositories: Ruckig (MIT), Q (MIT), Sophus (MIT) and the ros2_control family (mostly
-  Apache-2.0).
+- The mined repositories: Ruckig (MIT), Q (MIT), RTNeural (BSD-3-Clause), Sophus (MIT) and the ros2_control family
+  (mostly Apache-2.0).

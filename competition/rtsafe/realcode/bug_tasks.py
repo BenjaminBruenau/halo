@@ -20,8 +20,10 @@ import argparse
 import json
 import random
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
@@ -88,6 +90,13 @@ RULES: dict[str, tuple[re.Pattern, object, int]] = {
     ),
     "logical": (re.compile(r"(?<=\s)(&&|\|\|)(?=\s)"), lambda m: {"&&": "||", "||": "&&"}[m.group(1)], 1),
 }
+TASK_RULES = tuple(RULES)  # what the tasks are made with
+# Plain to see for a reader, so no tasks, but good for measuring tests (feature_checks.py): each changes the result.
+RULES |= {
+    "other_sign": (re.compile(r"(?<=[\w)\]] )[+-](?= [\w(])"), lambda m: {"+": "-", "-": "+"}[m.group(0)], 4),
+    "other_factor": (re.compile(r"(?<=[\w)\]] )[*/](?= [\w(])"), lambda m: {"*": "/", "/": "*"}[m.group(0)], 4),
+    "other_number": (re.compile(r"(?<![\w.])([0-9]+)(?=\.[0-9]*f?(?![\w.]))"), lambda m: str(int(m.group(1)) + 1), 3),
+}
 # A math-heavy function often offers literals alone, so their share of a target's tasks is capped.
 # The given files stay within this many tokens (about 4 characters each), so a 49,152-token context holds them, the
 # issue and an 8,192-token answer.
@@ -108,8 +117,16 @@ class Mutant(BaseModel):
     replacement: str
 
 
+class Copy(NamedTuple):
+    mutant: Mutant
+    candidate: Candidate
+    original: str  # the file before the change
+    changed: str
+    files: list[str]  # what the prompt shows
+
+
 def changes(text: str, start: int, end: int, rng: random.Random, count: int,
-            rules: tuple[str, ...] = tuple(RULES)) -> list[tuple[str, int, int, str]]:
+            rules: tuple[str, ...] = TASK_RULES) -> list[tuple[str, int, int, str]]:
     """Up to count (rule, start, end, replacement) that each change text once between start and end, every changed copy
     different."""
     code = masked(text)
@@ -185,6 +202,7 @@ def write_task(
     target: Path,
     image: str,
     commands: dict[str, list[str]],
+    kind: str = "bugfix",
 ) -> None:
     by_package: dict[str, list[str]] = defaultdict(list)
     for t in c.tests:
@@ -194,7 +212,7 @@ def write_task(
     task = {
         "id": m.id,
         "track": 1,
-        "kind": "bugfix",
+        "kind": kind,
         "origin": "mutation",
         "source": f"mutation {m.rule}: {m.original!r} to {m.replacement!r} in {f.qualified} (line {m.line})",
         "image": image,
@@ -217,43 +235,55 @@ def write_task(
     (folder / "reference.diff").write_text(file_patch(f.file, changed, original))
 
 
+class Mining:
+    """The functions of a target that tasks can be made from, and its source files."""
+
+    def __init__(self, target: Path, coverage: Path, census: Path):
+        runs = [Run.model_validate_json(line) for line in coverage.read_text().splitlines()]
+        self.target = target.resolve()
+        self.image = (self.target / "image.txt").read_text().strip()
+        self.commands = probe_commands(self.target)
+        self.found = [c for c in candidates(runs, census_reports(census)) if not screen(c, self.image)]
+        self.sources: dict[tuple[str, str], str] = {}
+
+    def copies(self, change: Callable[[str, Candidate], list[tuple[Mutant, str]]]) -> list[Copy]:
+        """Every changed copy that change(the file's text, the function) makes, with the files its prompt shows."""
+        made = []
+        for c in self.found:
+            f = c.function
+            if (f.repo, f.file) not in self.sources:
+                self.sources[(f.repo, f.file)] = read_files(self.image, f.repo, [f.file])[f.file]
+            original = self.sources[(f.repo, f.file)]
+            try:
+                changed_copies = change(original, c)
+            except ValueError:  # the source does not match gcov's ranges, as partial_tasks.py reports it
+                continue
+            header = declaring_header(self.image, f)
+            others = companion_files(c, self.found)
+            missing = [p for p in {*header, *others} if (f.repo, p) not in self.sources]
+            self.sources.update({(f.repo, p): text for p, text in read_files(self.image, f.repo, missing).items()})
+            sizes = {p: len(self.sources[(f.repo, p)]) for p in {f.file, *header, *others}}
+            made.extend(Copy(m, c, original, changed, prompt_files(f.file, header, others, sizes, m.id))
+                        for m, changed in changed_copies)
+        return made
+
+    def write(self, out: Path, copy: Copy, kind: str) -> None:
+        write_task(out, *copy, self.target, self.image, self.commands, kind)
+
+
 def mine(args: argparse.Namespace) -> None:
-    runs = [Run.model_validate_json(line) for line in args.coverage.read_text().splitlines()]
-    target = args.target.resolve()
-    image = (target / "image.txt").read_text().strip()
-    commands = probe_commands(target)
-    found = [c for c in candidates(runs, census_reports(args.census)) if not screen(c, image)]
+    mining = Mining(args.target, args.coverage, args.census)
     rng = random.Random(args.seed)
-    sources: dict[tuple[str, str], str] = {}
-    written: dict[str, int] = defaultdict(int)
-    made: list[tuple[Mutant, Candidate, str, str, list[str]]] = []
-    for c in found:
-        f = c.function
-        if (f.repo, f.file) not in sources:
-            sources[(f.repo, f.file)] = read_files(image, f.repo, [f.file])[f.file]
-        original = sources[(f.repo, f.file)]
-        try:
-            changed_copies = mutants(original, c, rng, args.per_function)
-        except ValueError:  # the source does not match gcov's ranges, as partial_tasks.py reports it
-            continue
-        header = declaring_header(image, f)
-        others = companion_files(c, found)
-        missing = [p for p in {*header, *others} if (f.repo, p) not in sources]
-        sources.update({(f.repo, p): text for p, text in read_files(image, f.repo, missing).items()})
-        sizes = {p: len(sources[(f.repo, p)]) for p in {f.file, *header, *others}}
-        made.extend(
-            (m, c, original, changed, prompt_files(f.file, header, others, sizes, m.id)) for m, changed in changed_copies
-        )
-    literals = [x for x in made if x[0].rule == "literal_off_by_one"]
-    others = [x for x in made if x[0].rule != "literal_off_by_one"]
+    made = mining.copies(lambda text, c: mutants(text, c, rng, args.per_function))
+    literals = [x for x in made if x.mutant.rule == "literal_off_by_one"]
+    others = [x for x in made if x.mutant.rule != "literal_off_by_one"]
     keep = max(1, int(LITERAL_SHARE / (1 - LITERAL_SHARE) * len(others)))
-    for m, c, original, changed, files in others + rng.sample(literals, min(keep, len(literals))):
-        write_task(args.out, m, c, original, changed, files, target, image, commands)
-        written[m.rule] += 1
-    print(
-        f"{len(found)} functions, {sum(written.values())} tasks: "
-        + ", ".join(f"{v} {k}" for k, v in sorted(written.items(), key=lambda x: -x[1]))
-    )
+    written: Counter[str] = Counter()
+    for copy in others + rng.sample(literals, min(keep, len(literals))):
+        mining.write(args.out, copy, "bugfix")
+        written[copy.mutant.rule] += 1
+    print(f"{len(mining.found)} functions, {written.total()} tasks: "
+          + ", ".join(f"{v} {k}" for k, v in written.most_common()))
 
 
 def finish(args: argparse.Namespace) -> None:

@@ -280,6 +280,7 @@ def _loss_forwards(ref_model) -> tuple[list[dict], _PeftPolicy]:
         model=policy,
         _live_min_log_prob=None,
         beta=0.1,
+        args=types.SimpleNamespace(supplied_reference_logps=False),
         _precompute_reference=False,
         parallelism_config=ParallelismConfig(),
         ref_model=ref_model,
@@ -288,6 +289,7 @@ def _loss_forwards(ref_model) -> tuple[list[dict], _PeftPolicy]:
         _joined_rows=OfflineGRPOTrainer._joined_rows,
     )
     host._reference_policy = types.MethodType(LogprobScoringMixin._reference_policy, host)
+    host._live_reference_logps = types.MethodType(OfflineGRPOTrainer._live_reference_logps, host)
     inputs = {
         "prompt_input_ids": torch.zeros(1, 3, dtype=torch.long),
         "prompt_attention_mask": torch.ones(1, 3, dtype=torch.long),

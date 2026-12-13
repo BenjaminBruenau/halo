@@ -16,32 +16,19 @@ print(t["image"], t.get("target", "."))' "$TASK/task.json")
 mkdir -p "$LOG"
 PATCH_IN=none
 if [[ "$PATCH" != none ]]; then
-  python3 - "$PATCH" "$LOG/patch_scored.diff" "$LOG/dropped_test_files.txt" <<'EOF'
-import re
-import sys
-
-src, dst, dropped = sys.argv[1:4]
-blocks = re.split(r"(?m)^(?=diff --git )", open(src, errors="replace").read())
-test_file = re.compile(r"(^|/)tests?/")
-keep, drop = [], []
-for block in blocks:
-    m = re.match(r"diff --git a/(\S+)", block)
-    if m and test_file.search(m.group(1)):
-        drop.append(m.group(1))
-    else:
-        keep.append(block)
-open(dst, "w").write("".join(keep))
-open(dropped, "w").write("\n".join(drop))
-EOF
+  python3 "$HERE/scripts/scorable_patch.py" "$PATCH" "$LOG/patch_scored.diff" "$LOG/dropped_test_files.txt"
   PATCH_IN=/log/patch_scored.diff
 fi
 # A target whose library is header-only and has many test programs holds an empty file build_named_tests: then only the
 # tests a task names are built.
 NAMED=0
 [[ -f "$HERE/$TARGET/build_named_tests" ]] && NAMED=1
+# A task that adds a feature brings its own probes, the target's and one that calls the feature.
 # No network: parallel containers would otherwise discover each other's ROS 2 nodes in the package tests.
+PROBES="$HERE/$TARGET/probes"
+[[ -d "$TASK/probes" ]] && PROBES="$TASK/probes"
 docker run --rm --network none -e BUILD_NAMED_TESTS=$NAMED \
-  -v "$HERE/$TARGET/probes:/ws/src/rtsafe_realcode_probes:ro" -v "$HERE/../scorer:/rtsafe/scorer:ro" \
+  -v "$PROBES:/ws/src/rtsafe_realcode_probes:ro" -v "$HERE/../scorer:/rtsafe/scorer:ro" \
   -v "$HERE/score_task.sh:/rtsafe/score_task.sh:ro" \
   -v "$TASK:/task:ro" -v "$LOG:/log" "$IMAGE" \
   bash -c "bash /rtsafe/score_task.sh /task $PATCH_IN /log; status=\$?; chown -R $(id -u):$(id -g) /log; exit \$status" \

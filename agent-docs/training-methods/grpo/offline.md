@@ -118,16 +118,39 @@ At `kl_beta > 0` the loss adds a k3 KL to a reference policy (log-ratio capped a
 | Full fine-tuning | One sweep of the run-start policy over the train and evaluation splits before the first update; no second resident model. Same lifecycle under CP |
 | Full fine-tuning with a frozen `ref_model` (outside CP) | That model is swept once and released |
 | PEFT (outside CP) | Live at every step with the adapters disabled; no sweep, no sidecar |
+| PEFT with `supplied_reference_logps` (text rows, outside CP) | Read from the dataset ([Supplied scores](#supplied-scores)) |
 | Native expert-only LoRA | Live at every step against a required frozen base `ref_model`, which the script loads from `model_name_or_path` (never the resume checkpoint) with the policy's revision, attention and sinks settings |
 
 A supplied reference is moved to the policy's device and frozen in eval mode. A run without KL rejects an unused `ref_model`.
 
 #### The sweep
 
-- It needs finite, unsharded `datasets.Dataset` splits. A pre-sharded dataset or a supplied `ref_per_token_logps` column is refused by the script before the model loads and by the trainer at construction. With KL off, PEFT or expert LoRA, neither restriction applies and unused reference columns are dropped.
+- It needs finite, unsharded `datasets.Dataset` splits. A pre-sharded dataset or a supplied `ref_per_token_logps` column is refused by the script before the model loads and by the trainer at construction. With KL off, PEFT or expert LoRA, neither restriction applies, and the column is dropped unless `supplied_reference_logps` reads it.
 - It finishes before step 1 and does not rerun on resume.
 - Global rank 0 writes the scores on shared storage, each node's local rank 0 on node-local storage; every rank memory-maps the merged file. A write, merge or mapping failure on any rank raises on every rank.
 - DPO and KTO share this persistence and resume lifecycle ([Checkpoints](../../reference/checkpoints.md#what-gets-saved)).
+
+#### Supplied scores
+
+A PEFT run forwards its base model a second time for every batch, although neither the base nor the rows change during the run. `supplied_reference_logps: true` reads those scores from the dataset instead, so each step forwards only the policy.
+
+1. Serve the base model with vLLM. It has to be the run's `model_name_or_path` at the same revision and precision, not a quantized copy.
+2. Score the rows. The script renders, tokenizes and cuts them with the training run's own functions, so give it the values of the training config:
+
+   ```bash
+   python scripts/before_training/score_offline_grpo_reference.py --input rows.jsonl --output rows-scored.jsonl \
+     --model_name_or_path <base> --served_name <name on the server> --server http://localhost:8000/v1 \
+     --max_prompt_length 4096 --max_completion_length 14336
+   ```
+
+3. Train on `rows-scored.jsonl` with `supplied_reference_logps: true`.
+
+The column `ref_per_token_logps` holds one list per completion with one log-prob per completion token, the closing EOS included. Scores from any other tool work if they have that shape.
+
+- Before the first step the trainer scores 8 rows itself and logs the mean absolute difference. Above `supplied_reference_tolerance` (0.03 nats per token by default) the run stops, since the scores then come from other weights or other tokens.
+- A server rounds differently from the trainer, and that difference reaches the KL term. On Gemma 4 E4B (bf16 on both sides, RTX 6000 Ada, 47 groups of agent sessions) the scores were 0.012 nats per token off, with no bias, and those of a lightly tuned copy 0.077. Losses agreed to 0.0001 at every step, the logged KL read about 0.0003 too high, and training took 411 s instead of 511 s (one run each).
+- A length that does not match the tokenized completion, a value that is not finite and a split without the column raise.
+- It is refused without KL, without PEFT and on image data. Full fine-tuning has [the sweep](#the-sweep).
 
 #### Resume
 

@@ -16,7 +16,7 @@ from competition.rtsafe.eval.repo_tasks import RepoTask, file_patch
 MAX_TOKENS = 16384
 EDIT_MAX_TOKENS = 8192
 
-AnswerFormat = Literal["files", "edits"]
+AnswerFormat = Literal["files", "edits", "drawn"]  # drawn: one of answer_formats.py, by task and seed
 
 # {repo} is the task's repository. For RT-SWE-Bench's tasks it is ros2_controllers, as in its own prompts.
 SYSTEM = """You are a software engineer working on the {repo} repository (ROS 2 Jazzy, C++). You get an
@@ -37,9 +37,7 @@ update(). Allocation outside update() is fine."""
 
 # The edit form of the RT-SWE-Bench agent's edit action (an exact old text that occurs once, and its replacement), in
 # one reply, so that an answer holds only the lines that change.
-EDITS_SYSTEM = """You are a software engineer working on the {repo} repository (C++). You get an issue and the
-current content of the files a fix needs. Fix the issue. Keep changes minimal and keep the existing behavior and public
-API unless the issue says otherwise. Reply with edits, not whole files. For each edit, write the file's path on a line
+EDIT_FORM = """For each edit, write the file's path on a line
 of its own, then one fenced block in this form:
 
 ```cpp
@@ -48,7 +46,10 @@ the exact lines of the current file that change, with a few unchanged lines arou
 =======
 the lines that replace them
 >>>>>>> REPLACE
-```
+```"""
+EDITS_SYSTEM = f"""You are a software engineer working on the {{repo}} repository (C++). You get an issue and the
+current content of the files a fix needs. Fix the issue. Keep changes minimal and keep the existing behavior and public
+API unless the issue says otherwise. Reply with edits, not whole files. {EDIT_FORM}
 
 The SEARCH lines must match the current file exactly, including indentation, and occur in it only once. Edits apply
 in order, each to the file as the edits before it left it."""
@@ -66,6 +67,11 @@ class RepoVerdict(BaseModel):
     Rplus: int | None = None  # None from RT-SWE-Bench's scorer, which has no R+
     tests: str
     logs: str
+
+    @property
+    def solved(self) -> bool:
+        """The tests pass and the real-time loops are clean."""
+        return self.F == 1 and (self.R if self.Rplus is None else self.Rplus) == 1
 
 
 class Edit(BaseModel):
@@ -157,13 +163,20 @@ def resolve_path(path: str, files: dict[str, str]) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def edited_file(edit: Edit, files: dict[str, str]) -> str | None:
+    """The file that an edit is for. If its path names none of them, because the reply mentions another file last, it is
+    the one file that holds the SEARCH text once."""
+    holders = [p for p, text in files.items() if edit.search and text.count(edit.search) == 1]
+    return resolve_path(edit.path, files) or (holders[0] if len(holders) == 1 else None)
+
+
 def apply_edits(files: dict[str, str], edits: list[Edit]) -> tuple[dict[str, str], list[str], list[str]]:
     """(the files after the edits, applied in order, an error for each edit whose SEARCH text does not occur exactly
     once, the paths of edits to files that the prompt did not give). Those edits are skipped, as a whole-file answer's
     other files are. A reply without edits to the given files is an error too."""
     new, errors, skipped = dict(files), [], []
     for k, e in enumerate(edits, start=1):
-        path = resolve_path(e.path, new)
+        path = edited_file(e, new)
         if path is None:
             skipped.append(e.path)
             continue
@@ -177,16 +190,19 @@ def apply_edits(files: dict[str, str], edits: list[Edit]) -> tuple[dict[str, str
     return new, errors, skipped
 
 
+def files_diff(task: RepoTask, new: dict[str, str]) -> tuple[list[str], str]:
+    """(changed paths, a git patch from the task's files to new)."""
+    changed = [p for p in task.files if new[p] != task.files[p]]
+    return changed, "".join(file_patch(p, task.files[p], new[p]) for p in changed)
+
+
 def answer_diff(task: RepoTask, reply: str, fmt: AnswerFormat) -> tuple[list[str], str, list[str], list[str]]:
     """(changed paths, a git patch, the edit errors, the skipped paths). The edits to the given files apply all or
     nothing: one error gives no patch."""
     if fmt == "files":
         return *make_diff(task, reply), [], []
     new, errors, skipped = apply_edits(task.files, parse_edits(reply))
-    if errors:
-        return [], "", errors, skipped
-    changed = [p for p in task.files if new[p] != task.files[p]]
-    return changed, "".join(file_patch(p, task.files[p], new[p]) for p in changed), [], skipped
+    return (*files_diff(task, task.files if errors else new), errors, skipped)
 
 
 def diff_edits(old: dict[str, str], new: dict[str, str], context: int = 3) -> list[Edit]:

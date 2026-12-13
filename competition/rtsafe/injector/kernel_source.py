@@ -5,12 +5,11 @@ import re
 import tempfile
 from pathlib import Path
 
-from clang import cindex
 from pydantic import BaseModel
 
+from competition.rtsafe.scorer.libclang import GCC_INCLUDE, cindex
+
 SCORER_INCLUDE = Path(__file__).parents[1] / "scorer" / "include"
-# libclang's wheel ships no compiler headers such as stddef.h. GCC 13's, as in Halo's trainer image, stand in.
-GCC_INCLUDE = "/usr/lib/gcc/x86_64-linux-gnu/13/include"
 # Containers whose copy or growth allocates. std::array does not.
 HEAP_CONTAINER = re.compile(r"^(const )?std::(vector|basic_string|deque|list|map|multimap|set|multiset|unordered_map"
                             r"|unordered_set)<")

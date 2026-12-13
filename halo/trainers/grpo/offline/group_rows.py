@@ -5,6 +5,7 @@ of those images."""
 
 import hashlib
 import logging
+import math
 from collections.abc import Iterator
 from functools import partial
 from typing import Any
@@ -19,6 +20,7 @@ from halo.data.collators.offline_grpo import (
     COMPLETION_LOSS_MASK_COLUMN,
     IMAGE_DIGEST_COLUMN,
     PROMPT_TEXT_COLUMN,
+    REF_PER_TOKEN_LOGPS_COLUMN,
 )
 from halo.data.pipeline.coordinated_map import coordinated_map, resolve_map_num_proc
 from halo.data.pipeline.prompt_completion import (
@@ -99,6 +101,20 @@ def _loss_masks(masks: list[list[int]], idx: int, allow_masked_turns: bool) -> l
     return masks
 
 
+def _supplied_scores(scores: list[list[float]], completion_ids_list: list[list[int]], idx: int) -> list[list[float]]:
+    """A group's supplied reference scores, refused unless they hold one finite log-prob per completion token."""
+    lengths, tokens = [len(values) for values in scores], [len(ids) for ids in completion_ids_list]
+    if lengths != tokens:
+        raise ValueError(
+            f"Offline GRPO row {idx}: {REF_PER_TOKEN_LOGPS_COLUMN} holds {lengths} values for completions of {tokens} "
+            f"tokens. Score the token ids this run trains: the same tokenizer, chat template, max_prompt_length and "
+            f"max_completion_length, the closing EOS included."
+        )
+    if not all(math.isfinite(value) for values in scores for value in values):
+        raise ValueError(f"Offline GRPO row {idx}: {REF_PER_TOKEN_LOGPS_COLUMN} holds a value that is not finite.")
+    return scores
+
+
 def _append_group(
     columns: dict[str, list],
     idx: int,
@@ -106,9 +122,11 @@ def _append_group(
     completion_ids_list: list[list[int]],
     loss_masks: list[list[int]],
     advantages: list[float],
+    reference_scores: list[list[float]] | None = None,
     **shared: Any,
 ) -> None:
-    """One row per completion; ``shared`` are the group's other columns, copied to each row."""
+    """One row per completion; ``reference_scores`` are each completion's own, ``shared`` the group's other columns,
+    copied to each row."""
     # Raised here, inside the coordinated map, so every rank aborts: the collator is the one
     # rank that drew the row, and a raise there strands its peers in the next collective.
     if completion_ids_list and not prompt_ids:
@@ -125,6 +143,8 @@ def _append_group(
         columns["advantage"].append(advantage)
         for name, value in shared.items():
             columns[name].append(value)
+    if reference_scores is not None:
+        columns[REF_PER_TOKEN_LOGPS_COLUMN].extend(reference_scores)
 
 
 def tokenize_offline_grpo_rows(
@@ -139,9 +159,10 @@ def tokenize_offline_grpo_rows(
     eos_token_ids: frozenset[int] = frozenset(),
     drop_degenerate_groups: bool = False,
     allow_masked_turns: bool = True,
+    supplied_reference_logps: bool = False,
 ) -> dict[str, list]:
     """Rows rendered from messages carry each completion's assistant spans. Rows given as text carry no turns, so every
-    completion token trains."""
+    completion token trains. The dataset's own reference scores reach the rows only with ``supplied_reference_logps``."""
     tokenizer = resolve_tokenizer(processing_class)
     columns = {
         name: []
@@ -152,6 +173,7 @@ def tokenize_offline_grpo_rows(
             "group_id",
             "group_size",
             "advantage",
+            *([REF_PER_TOKEN_LOGPS_COLUMN] if supplied_reference_logps else []),
         )
     }
     for position, idx, advantages_list in _scored_groups(
@@ -182,7 +204,15 @@ def tokenize_offline_grpo_rows(
         else:
             masks = [[1] * len(ids) for ids in completion_ids_list]
         _append_group(
-            columns, idx, prompt_ids, completion_ids_list, _loss_masks(masks, idx, allow_masked_turns), advantages_list
+            columns,
+            idx,
+            prompt_ids,
+            completion_ids_list,
+            _loss_masks(masks, idx, allow_masked_turns),
+            advantages_list,
+            _supplied_scores(batch[REF_PER_TOKEN_LOGPS_COLUMN][position], completion_ids_list, idx)
+            if supplied_reference_logps
+            else None,
         )
     return columns
 
@@ -294,6 +324,8 @@ def tokenize_offline_splits(
         "drop_degenerate_groups": args.drop_degenerate_groups,
         "allow_masked_turns": allow_masked_turns,
     }
+    if args.supplied_reference_logps:
+        tokenize_kwargs["supplied_reference_logps"] = True
     # The image map stores prompt ids its processor expanded, so its pixel bounds key the cache: the processor's own
     # fingerprint covers its tokenizer and template only.
     tokenize_rows, map_kwargs = (

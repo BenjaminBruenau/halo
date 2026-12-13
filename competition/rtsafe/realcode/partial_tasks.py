@@ -34,6 +34,7 @@ from competition.rtsafe.eval.repo_tasks import file_patch, read_files
 HERE = Path(__file__).parent
 # RT-SWE-Bench's real tasks live there, so it is never mined.
 HELD_OUT_REPOS = ("ros2_controllers",)
+VENDORED = re.compile(r"(^|/)(modules|third_party|thirdparty|vendor|external|extern)/")  # other projects' code
 SOURCE_SUFFIXES = (".cpp", ".cc", ".cxx")
 LITERAL_OR_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.S)
 SPECIFIERS = {"inline", "static", "virtual", "constexpr", "explicit", "extern"}
@@ -187,9 +188,12 @@ def body_span(code: str, name_at: int) -> tuple[int, int]:
 
 
 def returns_void(code: str, name_at: int) -> bool:
-    """Whether the declaration before the name, back to the previous ';', '{' or '}', is just 'void'."""
+    """Whether the declaration before the name, back to the previous ';', '{' or '}', is just 'void', or an enable_if
+    that gives void."""
     start = max(code.rfind(c, 0, name_at) for c in ";{}") + 1
     decl = "\n".join(x for x in code[start:name_at].splitlines() if not x.lstrip().startswith("#"))
+    if re.search(r"enable_if(_t)?<.*,\s*void\s*>(::type)?\s*$", decl, re.S):
+        return True
     words = [w for w in re.findall(r"\w+", re.sub(r"\[\[.*?\]\]", " ", decl)) if w not in SPECIFIERS]
     return words == ["void"]
 
@@ -256,6 +260,8 @@ def screen(c: Candidate, image: str) -> str:
     parts = f.qualified.split("::")
     if f.repo in HELD_OUT_REPOS:
         return "held-out repository"
+    if VENDORED.search(f.file):
+        return "vendored code of another project"
     if not c.tests:
         return "no passing test runs it"
     if not f.file.endswith(SOURCE_SUFFIXES) and has_dependents(image, f.package):

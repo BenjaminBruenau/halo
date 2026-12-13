@@ -6,7 +6,7 @@ how often the samples of one task agree, the effect of the C2 report, cost per r
 between two solvers on the same tasks.
 
     python3 -m competition.rtsafe.eval.baseline_table --runs <our runs> --runs <rt-swe-bench>/results/synthetic_runs \\
-        --compare gemma-4-31B-it=gemma-4-31B-it-qat-w4a16-ct
+        --compare <tuned model>=gemma-4-31B-it
 
 Every CI is a bootstrap over kernels: the tasks and samples of one kernel share its code and test, so they are
 not independent draws.

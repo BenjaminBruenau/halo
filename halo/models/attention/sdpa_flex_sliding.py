@@ -1,17 +1,19 @@
 """The ``sdpa_flex_sliding`` attention: masked causal layers on compiled FlexAttention, wide-head global layers on
-matmul attention or, on packed rows past its budget, mem-efficient attention per document; the rest on ``sdpa``."""
+matmul attention, past its budget in tiles or, on packed rows, on mem-efficient attention per document; the rest on
+``sdpa``."""
 
 from __future__ import annotations
 
 import logging
 
 import torch
+import torch.nn.functional as F
 from torch.nn.attention.flex_attention import BlockMask, flex_attention
 from transformers.masking_utils import ALL_MASK_ATTENTION_FUNCTIONS, sdpa_mask
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
 from halo.env import env_flag
-from halo.kernels.fp32_matmul import bmm_fp32, to_autocast_dtype
+from halo.kernels.fp32_matmul import GEMM_ALIGNMENT, bmm_fp32, to_autocast_dtype
 from halo.log import warn_once
 from halo.models.attention.flex_tiles import FlexTiles, resolve_flex_tiles
 from halo.models.attention.gpt_oss_sinks import uses_gpt_oss_sinks
@@ -33,7 +35,8 @@ _SDPA_ONLY_KWARGS = ("s_aux", "softcap", "position_bias")
 
 # Saved for backward per score: the fp32 softmax output and the 16-bit weights.
 _SAVED_BYTES_PER_SCORE = 6
-# 16 heads at 4,096 tokens per row; past it a global layer moves to mem-efficient SDPA.
+# 16 heads at 4,096 tokens per row; past it an unmasked causal global layer saves no scores and recomputes them tile by
+# tile, each tile's fp32 scores within the same budget, and a masked one moves to mem-efficient attention.
 MATMUL_GLOBAL_BUDGET_BYTES = 2 * 2**30
 
 # Tuned on Gemma 4's head_dim-256 sliding layers on SM100 (compute capability 10.x).
@@ -300,6 +303,80 @@ def _matmul_global_attention(
     return out.view(batch, heads, q_len, dim).transpose(1, 2).contiguous()
 
 
+class _TiledCausalAttention(torch.autograd.Function):
+    """Causal matmul attention over blocks of query rows, each against the keys up to its last row, so the half above
+    the diagonal is never computed. Only the inputs are saved: backward recomputes one block's scores at a time.
+    Inputs ``[B * KV heads, S, ...]`` with each KV group's query heads as ``[B * KV heads, group, S, D]``."""
+
+    @staticmethod
+    def _weights(query: torch.Tensor, key: torch.Tensor, start: int, scaling: float) -> torch.Tensor:
+        """The fp32 softmax of query rows ``[start, start + rows)`` over ``key``'s rows."""
+        batch, group, rows, dim = query.shape
+        scores = bmm_fp32(query.reshape(batch, group * rows, dim), key.transpose(1, 2))
+        if scaling != 1.0:
+            scores.mul_(scaling)
+        scores = scores.view(batch, group, rows, -1)
+        tail = scores[..., start:]
+        future = torch.ones(tail.shape[-2:], dtype=torch.bool, device=scores.device).triu_(1)
+        tail.masked_fill_(future, torch.finfo(scores.dtype).min)
+        return torch.softmax(scores, dim=-1).view(batch, group * rows, -1)
+
+    @staticmethod
+    def _tiles(seq: int, rows: int) -> list[tuple[int, int, int]]:
+        """Each block's first row, end row and key count, the count on the GEMM's alignment."""
+        ends = [(start, min(start + rows, seq)) for start in range(0, seq, rows)]
+        return [(start, end, -(-end // GEMM_ALIGNMENT) * GEMM_ALIGNMENT) for start, end in ends]
+
+    @staticmethod
+    def forward(ctx, query, key, value, rows: int, scaling: float) -> torch.Tensor:
+        ctx.save_for_backward(query, key, value)
+        ctx.rows, ctx.scaling = rows, scaling
+        batch, group, seq, dim = query.shape
+        out = torch.empty_like(query)
+        for start, end, keys in _TiledCausalAttention._tiles(seq, rows):
+            weights = _TiledCausalAttention._weights(query[:, :, start:end], key[:, :keys], start, scaling)
+            out[:, :, start:end] = torch.bmm(weights.to(value.dtype), value[:, :keys]).view(batch, group, -1, dim)
+        return out
+
+    @staticmethod
+    def backward(ctx, grad: torch.Tensor) -> tuple[torch.Tensor | None, ...]:
+        query, key, value = ctx.saved_tensors
+        batch, group, seq, dim = query.shape
+        grad_query = torch.empty_like(query)
+        # fp32 sums over the blocks: rounding each partial sum to 16 bits would lose the small ones.
+        grad_key, grad_value = (torch.zeros_like(t, dtype=torch.float32) for t in (key, value))
+        for start, end, keys in _TiledCausalAttention._tiles(seq, ctx.rows):
+            q = query[:, :, start:end].reshape(batch, -1, dim)
+            g = grad[:, :, start:end].reshape(batch, -1, dim)
+            weights = _TiledCausalAttention._weights(query[:, :, start:end], key[:, :keys], start, ctx.scaling)
+            grad_value[:, :keys] += bmm_fp32(weights.to(g.dtype).transpose(1, 2), g)
+            grad_scores = bmm_fp32(g, value[:, :keys].transpose(1, 2)).mul_(weights)
+            grad_scores -= weights.mul_(grad_scores.sum(-1, keepdim=True))
+            del weights
+            if ctx.scaling != 1.0:
+                grad_scores.mul_(ctx.scaling)
+            grad_scores = grad_scores.to(q.dtype)
+            grad_query[:, :, start:end] = torch.bmm(grad_scores, key[:, :keys]).view(batch, group, -1, dim)
+            grad_key[:, :keys] += bmm_fp32(grad_scores.transpose(1, 2), q)
+        return grad_query, grad_key.to(key.dtype), grad_value.to(value.dtype), None, None
+
+
+def _tiled_causal_attention(
+    query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, scaling: float
+) -> torch.Tensor:
+    """Unmasked causal attention past the score budget. Returns ``[B, S, H, D]``."""
+    batch, heads, seq, dim = query.shape
+    kv_heads = key.shape[1]
+    query, key, value = to_autocast_dtype(query, key, value)
+    rows = max(MATMUL_GLOBAL_BUDGET_BYTES // (batch * heads * seq * 4) // _TILE, 1) * _TILE
+    pad = -seq % GEMM_ALIGNMENT
+    key, value = (F.pad(t, (0, 0, 0, pad)).reshape(batch * kv_heads, seq + pad, dim) for t in (key, value))
+    query = query.reshape(batch * kv_heads, heads // kv_heads, seq, dim)
+    with torch.autocast(query.device.type, enabled=False):
+        out = _TiledCausalAttention.apply(query, key, value, rows, scaling)
+    return out.view(batch, heads, seq, dim).transpose(1, 2).contiguous()
+
+
 class _VarlenCausalAttention(torch.autograd.Function):
     """The kernel SDPA runs these heads on, causal within each ``cu_seqlens`` document, over their own tiles."""
 
@@ -444,7 +521,7 @@ def flex_sliding_attention(
     is_causal: bool | None = None,
     **kwargs,
 ) -> tuple[torch.Tensor, None]:
-    """Mem-efficient-only causal global calls within the budget on matmul attention, masked causal calls on
+    """Mem-efficient-only causal global calls on matmul attention, in tiles past the budget, masked causal calls on
     FlexAttention, wide-head ones past the budget on mem-efficient attention per document, the rest on ``sdpa``."""
     boolean_mask = attention_mask is None or attention_mask.dtype == torch.bool
     eligible = (
@@ -463,12 +540,14 @@ def flex_sliding_attention(
         and (query.shape[-1] > FLASH_MAX_HEAD_DIM or not torch.backends.cuda.flash_sdp_enabled())
     )
     scale = query.shape[-1] ** -0.5 if scaling is None else scaling
+    causal = getattr(module, "is_causal", False) if is_causal is None else is_causal
     if (
         mem_efficient_only
         and query.shape[:-1].numel() * key.shape[-2] * _SAVED_BYTES_PER_SCORE <= MATMUL_GLOBAL_BUDGET_BYTES
     ):
-        causal = module.is_causal if is_causal is None else is_causal
         return _matmul_global_attention(query, key, value, attention_mask, scale, causal), None
+    if mem_efficient_only and attention_mask is None and causal and query.shape[-2] == key.shape[-2]:
+        return _tiled_causal_attention(query, key, value, scale), None
     if eligible and _flex_serves(module, query, key, value, attention_mask, sliding_window, scaling):
         block_masks = row_block_masks(attention_mask)
         if block_masks is not None:
@@ -489,7 +568,8 @@ def register_flex_sliding_attention() -> str:
         logger.info(
             f"Registered attention '{SDPA_FLEX_SLIDING}': masked causal layers (sliding windows, packed "
             "documents) on compiled block-sparse FlexAttention, mem-efficient-only global layers on matmul "
-            "attention or, on packed rows past its budget, per-document mem-efficient attention, the rest on SDPA."
+            "attention, past its budget in tiles or, on packed rows, per-document mem-efficient attention, the rest on "
+            "SDPA."
         )
     return SDPA_FLEX_SLIDING
 

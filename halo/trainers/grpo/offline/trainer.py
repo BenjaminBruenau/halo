@@ -54,6 +54,7 @@ from halo.model_loading.parallel.whole_model import resolve_trainer_model
 from halo.models.attention.selection import effective_attn_implementation
 from halo.models.introspection.context_window import is_bounded_length
 from halo.runtime.collectives import all_gather_cat
+from halo.runtime.consensus import reject_across_ranks
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
@@ -77,17 +78,21 @@ from halo.trainers.grpo.offline.offline_rules import (
     reject_offline_cp_options,
     reject_offline_pp_options,
     reject_offline_vlm_parallelism,
+    reject_supplied_reference_options,
     reject_unsupported_reference_input,
     require_processor,
     require_tokenizer,
     resolve_pp_max_length,
 )
 from halo.trainers.grpo.offline.pipeline_loss import OfflineGRPOPipelineMixin
-from halo.trainers.grpo.offline.reference import OfflineGRPOReferenceMixin
+from halo.trainers.grpo.offline.reference import OfflineGRPOReferenceMixin, ReferenceMode
 from halo.trainers.hidden_state_forward import reject_backbone_without_image_inputs
 from halo.trainers.metrics.world_metrics import WorldMetrics
 
 logger = logging.getLogger(__name__)
+
+# Rows, spread over the training split, that a run with supplied reference scores scores itself before the first step.
+SUPPLIED_REFERENCE_ROWS = 8
 
 
 class OfflineGRPOTrainer(
@@ -99,7 +104,7 @@ class OfflineGRPOTrainer(
     Trainer,
 ):
     """Full fine-tuning freezes run-start per-token reference scores in each checkpoint; PEFT scores its base with
-    adapters disabled; native expert LoRA uses an explicit frozen base model. ``is_vlm`` takes raw rows whose prompts
+    adapters disabled, or reads the dataset's scores of it (``supplied_reference_logps``); native expert LoRA uses an explicit frozen base model. ``is_vlm`` takes raw rows whose prompts
     hold images, tokenized through ``processing_class``, a processor; it excludes CP and PP."""
 
     _tag_names = ["trl", "offline-grpo"]
@@ -156,6 +161,13 @@ class OfflineGRPOTrainer(
         )
         reject_offline_cp_options(
             parallelism_config, ref_model, self._reference_mode(model, parallelism_config, peft_config)
+        )
+        reject_supplied_reference_options(
+            args,
+            train_dataset,
+            eval_dataset,
+            peft=self._reference_mode(model, parallelism_config, peft_config) is ReferenceMode.ADAPTERS_OFF,
+            is_vlm=is_vlm,
         )
         self._sign_metrics = {"train": WorldMetrics(), "eval": WorldMetrics()}
 
@@ -322,6 +334,8 @@ class OfflineGRPOTrainer(
             if self.ref_model is not None:
                 self.ref_model.to("cpu")
                 self.ref_model = None
+        if self.args.supplied_reference_logps:
+            self._verify_supplied_reference(self.train_dataset)
 
     def _loss_logits_width(self) -> LogitsWidth | None:
         """One logit past the completion is kept for the next-token shift. ``None`` under PP, where the last stage's
@@ -379,15 +393,14 @@ class OfflineGRPOTrainer(
 
         ref_logps = None
         if self.beta != 0.0:
-            if self._precompute_reference:
+            if self._precompute_reference or self.args.supplied_reference_logps:
                 ref_logps = inputs.get(REF_PER_TOKEN_LOGPS_COLUMN)
                 if ref_logps is None:
-                    raise RuntimeError("Offline GRPO needs the checkpointed run-start reference on every row")
-            else:
-                with torch.no_grad(), self._reference_policy() as reference:
-                    ref_logps = self._get_per_token_logps(
-                        reference, input_ids, attention_mask, logits_to_keep, vision_inputs
+                    raise RuntimeError(
+                        "Offline GRPO needs the run-start reference, checkpointed or supplied, on every row"
                     )
+            else:
+                ref_logps = self._live_reference_logps(input_ids, attention_mask, logits_to_keep, vision_inputs)
         per_token_loss, sample_values = self._token_objective(
             logps, advantages, ref_logps, self._live_min_log_prob
         )  # [B, T]
@@ -403,6 +416,44 @@ class OfflineGRPOTrainer(
 
         self._record_sign_metrics(sample_values, advantages, completion_mask)
         return loss
+
+    def _live_reference_logps(self, *joined_rows) -> torch.Tensor:
+        """The frozen reference's raw log-probs of one batch of :meth:`_joined_rows`."""
+        with torch.no_grad(), self._reference_policy() as reference:
+            return self._get_per_token_logps(reference, *joined_rows)
+
+    def _verify_supplied_reference(self, dataset) -> None:
+        """COLLECTIVE. Score a few rows with the adapters off, as the run would without supplied scores, and stop if
+        the dataset's scores are further from them than rounding explains: they then come from other weights or other
+        token ids, and the KL term would pull toward a model this run did not start from."""
+        rows = min(SUPPLIED_REFERENCE_ROWS, len(dataset))
+        differences = []
+        was_training = self.model.training
+        self.model.eval()
+        for index in range(rows):
+            batch = self._prepare_inputs(self.data_collator([dataset[index * len(dataset) // rows]]))
+            with peft_bf16_autocast(self._peft_has_been_casted_to_bf16, self.accelerator.device):
+                live = self._live_reference_logps(*self._joined_rows(batch))
+            trained = batch[COMPLETION_LOSS_MASK_COLUMN].bool()
+            differences.append((batch[REF_PER_TOKEN_LOGPS_COLUMN] - live.float())[trained])
+        self.model.train(was_training)
+        difference = torch.cat(differences)
+        mean_abs, bias = difference.abs().mean().item(), difference.mean().item()
+        if is_global_main_process():
+            logger.info(
+                f"Supplied KL reference against this trainer's own on {difference.numel()} tokens of {rows} rows: mean "
+                f"absolute difference {mean_abs:.4f} nats, mean difference {bias:+.4f}"
+            )
+        tolerance = self.args.supplied_reference_tolerance
+        reject_across_ranks(
+            f"The supplied {REF_PER_TOKEN_LOGPS_COLUMN} differ from this run's base model by {mean_abs:.4f} nats per "
+            f"token on {rows} rows, above supplied_reference_tolerance={tolerance}. Score the exact base weights (not "
+            f"a quantized copy or another revision) on the token ids this run trains, or drop supplied_reference_logps."
+            if not mean_abs <= tolerance
+            else None,
+            "Checking the supplied offline GRPO reference",
+            exc_type=ValueError,
+        )
 
     def _compute_cp_loss_inner(self, model, inputs, normalizer=None):
         """Reduce only each logical row's token sums. The scorer shifts the target at every shard boundary; reference

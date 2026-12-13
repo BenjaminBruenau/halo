@@ -15,14 +15,11 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from clang import cindex
-
 from competition.rtsafe.scorer.framework import FRAMEWORK_DIR
+from competition.rtsafe.scorer.libclang import GCC_INCLUDE, cindex
 from competition.rtsafe.scorer.verdict import FunctionSpan, StaticFinding, StaticReport
 
 SCORER_INCLUDE = Path(__file__).with_name("include")
-# libclang's wheel ships no compiler headers such as stddef.h. GCC 13's, as in Halo's trainer image, stand in.
-GCC_INCLUDE = "/usr/lib/gcc/x86_64-linux-gnu/13/include"
 GUARD_CALLS = {"guarded", "guarded_void"}
 FUNCTION_KINDS = {cindex.CursorKind.FUNCTION_DECL, cindex.CursorKind.CXX_METHOD, cindex.CursorKind.CONSTRUCTOR,
                   cindex.CursorKind.DESTRUCTOR, cindex.CursorKind.FUNCTION_TEMPLATE,

@@ -88,7 +88,9 @@ def _stub(*, beta, loss_type, pg, min_log_prob, policy, reference) -> types.Simp
         max_completion_length=COMPLETION,
         padding_value=PAD,
         parallelism_config=types.SimpleNamespace(is_cp_mode=False),
-        args=types.SimpleNamespace(max_length=MAX_LENGTH, policy_gradient_formulation=pg),
+        args=types.SimpleNamespace(
+            max_length=MAX_LENGTH, policy_gradient_formulation=pg, supplied_reference_logps=False
+        ),
         model=types.SimpleNamespace(training=True),
         ref_model=_FixedLogits(reference),
         _precompute_reference=False,
@@ -103,6 +105,7 @@ def _stub(*, beta, loss_type, pg, min_log_prob, policy, reference) -> types.Simp
     for name in (
         "_get_per_token_logps",
         "_compute_loss_inner",
+        "_live_reference_logps",
         "_token_objective",
         "_reference_policy",
         "_pp_batch_transform",

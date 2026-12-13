@@ -1,7 +1,9 @@
 """Real-code eval with the files given, scoring: every answer of repo_files_ask that has a patch and no verdict yet
 goes to the scorer, each distinct patch of a task once (RT-SWE-Bench's scripts/evaluate.sh, or
 competition/rtsafe/realcode's for the mined tasks), with its logs beside the answer. Prints a table per task and
-condition, with R+ where the scorer reports it. Runs on the host, because the scorers start Docker containers.
+condition, with R+ where the scorer reports it, and a table per label of the tasks (repository, kind, ambiguity and
+difficulty, see task_categories.py), which also goes to <dir>/summary.json.
+Runs on the host if the scorer starts Docker containers, else (evaluate_in_image.sh) inside Halo's image.
 
 From the repository root:
     python3 -m competition.rtsafe.eval.repo_files_score --benchmark <folder with tasks/> --out <dir> \
@@ -11,14 +13,64 @@ competition/rtsafe/realcode/scripts/evaluate.sh.
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
+
+from pydantic import BaseModel
 
 from competition.rtsafe.eval.repo_files_eval import Answer, RepoVerdict
+
+LABELS = ("repo", "kind", "ambiguity", "difficulty")
+
+
+class LabelResult(BaseModel):
+    """Answers to the tasks with one label: how many change code, pass the tests (F), and also stay clean (F and R+)."""
+
+    tasks: int
+    answers: int
+    changed: int
+    passed: int
+    solved: int
+    solved_percent: float
+
+
+class Outcome(NamedTuple):
+    """What a single answer or an agent session came to."""
+
+    task: str
+    patch: str
+    verdict: RepoVerdict | None
+
+
+def summarize(outcomes: list[Outcome], benchmark: Path, out: Path) -> None:
+    """Prints the results per label in each task's task.json, such as "kind: bugfix" or "difficulty: hard", and for all
+    tasks together, and writes them to <out>/summary.json."""
+    groups: dict[str, list[Outcome]] = defaultdict(list)
+    for o in outcomes:
+        meta = json.loads((benchmark / "tasks" / o.task / "task.json").read_text())
+        for label in LABELS:
+            if meta.get(label):
+                groups[f"{label}: {meta[label]}"].append(o)
+    groups = dict(sorted(groups.items(), key=lambda g: (LABELS.index(g[0].split(":")[0]), g[0]))) | {"all": outcomes}
+
+    def result(group: list[Outcome]) -> LabelResult:
+        verdicts = [o.verdict for o in group if o.verdict]
+        solved = sum(v.solved for v in verdicts)
+        return LabelResult(tasks=len({o.task for o in group}), answers=len(group),
+                           changed=sum(bool(o.patch) for o in group), passed=sum(v.F for v in verdicts), solved=solved,
+                           solved_percent=round(100 * solved / max(len(group), 1), 1))
+
+    results = {label: result(group) for label, group in groups.items()}
+    print("\n| Label | Tasks | Answers | Patch | F | Solved | % |\n|---|---|---|---|---|---|---|")
+    for label, r in results.items():
+        print(f"| {label} | {r.tasks} | {r.answers} | {r.changed} | {r.passed} | {r.solved} | {r.solved_percent} |")
+    (out / "summary.json").write_text(json.dumps({k: r.model_dump() for k, r in results.items()}, indent=1) + "\n")
 
 
 def score(args: argparse.Namespace) -> None:
@@ -63,6 +115,7 @@ def score(args: argparse.Namespace) -> None:
         print(f"| {task} | {cond} | {len(rs)} | {sum(bool(a.diff) for a in rs)} | {sum(x.applied for x in v)} | "
               f"{sum(x.build for x in v)} | {sum(x.F for x in v)} | {sum(x.R for x in v)} | "
               f"{sum(x.F * x.R for x in v)} | {plus} |")
+    summarize([Outcome(a.task, a.diff, a.verdict) for a in answers.values()], args.benchmark, args.out)
 
 
 def main() -> None:

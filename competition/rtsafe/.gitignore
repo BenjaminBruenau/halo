@@ -1,0 +1,20 @@
+# Files that work but do not belong in this repository now.
+
+# Task data: excerpts of third-party code. All task sets go into one Hugging Face dataset instead.
+/realcode/tasks/
+
+# Prices and spending cap of our own account at a paid endpoint. No part of the method.
+/configs/nebius_budget.json
+
+# Closed frontier models on our tasks, through each provider's own API. No published result uses them so far.
+/eval/frontier_ask.py
+/realcode/frontier_agent.py
+/configs/frontier_budget.json
+
+# The check of White Circle's judge on our kernel answers. Its verdicts are not used in a reward or a result so far.
+/eval/judge_eval.py
+/configs/whitecircle_policies.json
+/configs/whitecircle_rt_review.yaml
+
+# Training jobs on Modal. Commit this when a Modal run trains a published model.
+/cloud/

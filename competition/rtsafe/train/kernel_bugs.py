@@ -7,7 +7,9 @@ sometimes says what the code should do and sometimes only what fails.
 Training must not teach the rules themselves. So --rules names the ones to use, and the eval reports the tasks of the
 other rules apart.
 
-Both commands compile code, score in runs model-written code in verdict.py's sandbox, inside the scorer image:
+export writes the kernel eval's own tasks (implement, remediate, harden, partial) in the same form, so that they can be
+asked in drawn formats and scored the same way. mine and score compile code, score runs model-written code in
+verdict.py's sandbox, inside the scorer image:
     python -m competition.rtsafe.train.kernel_bugs mine --kernels <kernel root>... --rules <rule,...> \\
         --malloc-guard /opt/malloc_guard --out <tasks.jsonl> [--per-reference 4] [--seed 0]
     python -m competition.rtsafe.eval.repo_files_ask --tasks <tasks.jsonl> --format edits --conditions C0 ...
@@ -23,7 +25,9 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from competition.rtsafe.eval.repo_files_eval import Answer, RepoVerdict, apply_edits, parse_edits
+from competition.rtsafe.eval.answer_formats import changed_files
+from competition.rtsafe.eval.kernel_eval import load_tasks, task_text
+from competition.rtsafe.eval.repo_files_eval import Answer, RepoVerdict
 from competition.rtsafe.eval.repo_tasks import RepoTask, load_exported
 from competition.rtsafe.injector.build_ladder import REFERENCES
 from competition.rtsafe.realcode.bug_tasks import RULES, changes
@@ -76,6 +80,15 @@ def mine(args: argparse.Namespace) -> None:
           "kernels: " + ", ".join(f"{n} {r}" for r, n in by_rule.most_common()))
 
 
+def export(args: argparse.Namespace) -> None:
+    """The kernel eval's own tasks in the same form: the specification is the issue, the starting file the code."""
+    tasks = [RepoTask(id=f"{t.id}.{t.kind}", repo="realtime_kernels", package=t.kernel_dir.name, issue=task_text(t),
+                      files={FILE: t.start.read_text()}, sites=[]) for root in args.kernels for t in load_tasks(root)]
+    args.out.write_text("".join(t.model_dump_json() + "\n" for t in tasks))
+    print(f"{len(tasks)} tasks: " + ", ".join(f"{n} {k}" for k, n in Counter(t.id.rsplit('.', 1)[1]
+                                                                             for t in tasks).most_common()))
+
+
 def score(args: argparse.Namespace) -> None:
     folders = kernel_dirs(args.kernels)
     tasks = {t.id: t for t in load_exported(args.tasks)}
@@ -89,7 +102,7 @@ def score(args: argparse.Namespace) -> None:
         first = Answer.model_validate_json(paths[0].read_text())
         task = tasks[first.task]
         candidate = paths[0].with_suffix(".hpp").resolve()
-        candidate.write_text(apply_edits(task.files, parse_edits(first.reply))[0][FILE])
+        candidate.write_text(changed_files(task, first)[FILE])
         v = score_kernel(folders[task.package], candidate, args.malloc_guard)
         verdict = RepoVerdict(applied=1, build=v.build, F=v.F, R=v.R, Rplus=v.Rplus,
                               tests=v.mismatch or v.run_error or v.build_error, logs="")
@@ -118,15 +131,17 @@ def main() -> None:
     m.add_argument("--rules", default=",".join(RULES))
     m.add_argument("--per-reference", type=int, default=4, help="tasks kept per reference solution")
     m.add_argument("--seed", type=int, default=0)
+    e = sub.add_parser("export")
     s = sub.add_parser("score")
     s.add_argument("--tasks", type=Path, required=True)
-    for p in (m, s):
+    for p in (m, e, s):
         p.add_argument("--kernels", type=Path, nargs="+", required=True)
-        p.add_argument("--malloc-guard", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
+    for p in (m, s):
+        p.add_argument("--malloc-guard", type=Path, required=True)
         p.add_argument("--jobs", type=int, default=(os.cpu_count() or 2) // 2)
     args = parser.parse_args()
-    {"mine": mine, "score": score}[args.command](args)
+    {"mine": mine, "export": export, "score": score}[args.command](args)
 
 
 if __name__ == "__main__":
