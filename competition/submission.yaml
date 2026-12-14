@@ -64,11 +64,11 @@ base_commit: "f46dfdbb0bd1217101ed308fd449485d0602d01e"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "hf download BenjaminBruenau/rt-swe-train --repo-type dataset --local-dir ../rt-swe-rows && bash competition/rtsafe/train/train_31b.sh ../rt-swe-rows ../rt-swe-out"       # ONE command that reproduces your result: the whole training, SFT, GRPO and one adapter out of both. The eval is in finetune.eval_command
+  command: "hf download BenjaminBruenau/rt-swe-train-traces --repo-type dataset --local-dir ../rt-swe-rows && bash competition/rtsafe/train/train_31b.sh ../rt-swe-rows ../rt-swe-out"       # ONE command that reproduces your result: the whole training, SFT, GRPO and one adapter out of both. The eval is in finetune.eval_command
   config: "competition/rtsafe/configs/sft-gemma4-31b-rtsafe-lora.yaml"        # path of the configuration it uses, if any
   gpus: 2           # GPUs it needs, 1 to 8, on one node. The eval needs one
   hardware: "B200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 120     # how long the command takes on that hardware: SFT 38 and GRPO 65, without the download and the merge
+  minutes: 120     # how long the command takes on that hardware: SFT 38 and GRPO 65, the rest is the download of the model and the merge
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -80,33 +80,33 @@ run:
 result:
   metric: "tasks solved in RT-SWE-Bench, our benchmark for coding agents, all 162 tasks: hidden tests pass and the real-time loop stays free of allocations, locks, waits and output"
   unit: "% of tasks"
-  baseline: 49.4    # the untouched model, all 162 tasks, seed 0. headline number WITHOUT your change (base commit, or the base model)
-  value: 56.8       # the same WITH it
-  repeats: 1        # how many times you measured each side. At least 3.
+  baseline: 52.5    # the untouched model, all 162 tasks, seeds 0 and 1. headline number WITHOUT your change (base commit, or the base model)
+  value: 55.2       # the same WITH it
+  repeats: 2        # how many times you measured each side. At least 3.
   seed: 0
-  conditions: "One agent session per task and seed in ten C++ libraries that are in no training row. Thinking on, at most 40 replies per session, 60 on super hard tasks, 16,384 new tokens per reply, window of 131,072 tokens, temperature 1.0, top_p 0.95, top_k 64, vLLM 0.32.0 in Halo's image, full bf16 weights, our adapter as LoRA of rank 128. Same settings for both models. baseline and value are for all 162 tasks. finetune.eval_command runs 45 of them, the hard and super hard ones of four libraries, because 41 tasks need Docker images of their own and the other 121 can take longer than two hours. Compare its result with the point 'what eval_command runs' below and not with value. On these 45 tasks the base solves 18 and ours 20 (seed 0). It prints our results on the same tasks beside its own, and competition/rtsafe/eval/our_results.csv holds our result for every task and seed. The training ran on two B200s, the sessions on B200, H200 and our own cards"    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "One agent session per task and seed in ten C++ libraries that are in no training row. Thinking on, at most 40 replies per session, 60 on super hard tasks, 16,384 new tokens per reply, window of 131,072 tokens, temperature 1.0, top_p 0.95, top_k 64, vLLM 0.32.0 in Halo's image, full bf16 weights, our adapter as LoRA of rank 128. Same settings for both models. baseline and value are for all 162 tasks. finetune.eval_command runs 45 of them, the hard and super hard ones of four libraries, because 41 tasks need Docker images of their own and the other 121 can take longer than two hours. Compare its result with the point 'what eval_command runs' below and not with value. On these 45 tasks the base solves 18, 19 and ours 20, 21 (seeds 0 and 1). It prints our results on the same tasks beside its own, and competition/rtsafe/eval/our_results.csv holds our result for every task and seed. The training ran on two B200s, the sessions on B200, H200 and our own cards"    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:           # the benchmark by level and by kind of task, then the two parts that eval_command can run
-    - {label: "easy, 60 tasks, seed 0", baseline: 73.3, value: 78.3}
-    - {label: "medium, 28 tasks, seed 0", baseline: 53.6, value: 64.3}
-    - {label: "hard, 52 tasks, seed 0", baseline: 38.5, value: 50.0}
-    - {label: "super hard, 22 tasks, seed 0", baseline: 4.5, value: 4.5}
-    - {label: "all, 162 tasks, seed 0", baseline: 49.4, value: 56.8}
-    - {label: "kind: census, 6 tasks, seed 0", baseline: 50.0, value: 66.7}
-    - {label: "kind: features, 30 tasks, seed 0", baseline: 60.0, value: 53.3}
-    - {label: "kind: hidden causes, 19 tasks, seed 0", baseline: 15.8, value: 47.4}
-    - {label: "kind: joined faults, 16 tasks, seed 0", baseline: 50.0, value: 50.0}
-    - {label: "kind: joined hidden causes, 7 tasks, seed 0", baseline: 0.0, value: 0.0}
-    - {label: "kind: maintainers' changes of 2026, 19 tasks, seed 0", baseline: 5.3, value: 15.8}
-    - {label: "kind: maintainers' features, 7 tasks, seed 0", baseline: 42.9, value: 85.7}
-    - {label: "kind: planted faults, 38 tasks, seed 0", baseline: 76.3, value: 71.1}
-    - {label: "kind: real problems, 7 tasks, seed 0", baseline: 71.4, value: 85.7}
-    - {label: "kind: unsafe code, 13 tasks, seed 0", baseline: 76.9, value: 100.0}
-    - {label: "what eval_command runs: hard and super hard tasks of four libraries, 45 tasks, seed 0", baseline: 40.0, value: 44.4}
-    - {label: "what eval_command runs with LEVELS=all: all tasks of four libraries, 121 tasks, seed 0", baseline: 58.7, value: 63.6}
+    - {label: "easy, 60 tasks, seeds 0 and 1", baseline: 79.2, value: 77.5}
+    - {label: "medium, 28 tasks, seeds 0 and 1", baseline: 55.4, value: 64.3}
+    - {label: "hard, 52 tasks, seeds 0 and 1", baseline: 40.4, value: 46.2}
+    - {label: "super hard, 22 tasks, seeds 0 and 1", baseline: 4.5, value: 4.5}
+    - {label: "all, 162 tasks, seeds 0 and 1", baseline: 52.5, value: 55.2}
+    - {label: "kind: census, 6 tasks, seeds 0 and 1", baseline: 50.0, value: 50.0}
+    - {label: "kind: features, 30 tasks, seeds 0 and 1", baseline: 61.7, value: 55.0}
+    - {label: "kind: hidden causes, 19 tasks, seeds 0 and 1", baseline: 21.1, value: 36.8}
+    - {label: "kind: joined faults, 16 tasks, seeds 0 and 1", baseline: 46.9, value: 50.0}
+    - {label: "kind: joined hidden causes, 7 tasks, seeds 0 and 1", baseline: 0.0, value: 0.0}
+    - {label: "kind: maintainers' changes of 2026, 19 tasks, seeds 0 and 1", baseline: 7.9, value: 15.8}
+    - {label: "kind: maintainers' features, 7 tasks, seeds 0 and 1", baseline: 42.9, value: 78.6}
+    - {label: "kind: planted faults, 38 tasks, seeds 0 and 1", baseline: 80.3, value: 75.0}
+    - {label: "kind: real problems, 7 tasks, seeds 0 and 1", baseline: 85.7, value: 85.7}
+    - {label: "kind: unsafe code, 13 tasks, seeds 0 and 1", baseline: 84.6, value: 92.3}
+    - {label: "what eval_command runs: hard and super hard tasks of four libraries, 45 tasks, seeds 0 and 1", baseline: 41.1, value: 45.6}
+    - {label: "what eval_command runs with LEVELS=all: all tasks of four libraries, 121 tasks, seeds 0 and 1", baseline: 62.8, value: 64.0}
                     # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
@@ -134,7 +134,7 @@ finetune:
                         # make it public for your final submission.
   recipe: "competition/rtsafe/configs/sft-gemma4-31b-rtsafe-lora.yaml"            # path of the Halo config you trained with
   command: "modal run --detach competition/rtsafe/train/modal_sft.py --rows sft.jsonl --name sft --gpus 2 --epochs 2 --max-length 40960, then the same with --method grpo/offline --start sft/adapter/checkpoint-122 --rows grpo.jsonl --name grpo --epochs 3 --max-length 49152, then python -m competition.rtsafe.train.join_adapters (competition/rtsafe/README.md, How our model was trained)"           # the training command you ran. Its seed goes in result.seed.
-  dataset: "https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train"           # where your FULL training dataset is, on HuggingFace
+  dataset: "https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train-traces"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "competition/rtsafe/train/build_rows.sh"      # path of the code that generated it
   generated_with: ["Modal, NVIDIA Brev and our own GPUs (vLLM): google/gemma-4-31B-it, every answer and session in the rows, most hidden causes, the small functions of the heap questions and 28 of 40 small classes", "our own GPUs (vLLM): google/gemma-4-12B-it, 9 of 40 small classes", "Azure AI Foundry: Kimi K3.1 Pro, hidden causes, added test cases and 3 of 40 small classes", "Nebius Token Factory: Kimi K3.1 Pro, hidden causes and features with their tests", "Claude Code: Claude Opus 5.5, the scripts, so also the fixed sentences in requests and check reports"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "hf download BenjaminBruenau/rt-swe-bench tasks.tar.gz --repo-type dataset --local-dir ../rt-swe-bench && tar -xzf ../rt-swe-bench/tasks.tar.gz -C ../rt-swe-bench && VLLM_SERVER_URL=http://<host>:<port>/v1 bash competition/rtsafe/eval/judged_eval.sh <served model name> <seed> ../rt-swe-bench <output dir>"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
@@ -176,7 +176,7 @@ final_review: false
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: ["https://huggingface.co/datasets/BenjaminBruenau/rt-swe-sessions"]  # TODO: upload
+trajectories: ["competition/trajectories.tar.xz"]
 builds_on:
   - "RT-SWE-Bench (github.com/andreas-loeffler/rt-swe-bench, 87eefe8): tasks, task layout, allocation check and agent harness. The team lead is one of its authors"
   - "malloc-guard (github.com/intrinsic-ai/malloc-guard, cb7c445): counts heap allocations inside the loop"
@@ -184,7 +184,7 @@ builds_on:
   - "The libraries in the training tasks: Ruckig, Q, RTNeural, Box2D, GeographicLib, qpmad, RBDL, ReactPhysics3D"
   - "The libraries in the benchmark: Sophus, control_toolbox, kinematics_interface, ros2_control, realtime_tools, Universal Robots ROS 2 driver, NeuralAmpModelerCore, F Prime, PX4 and NVIDIA Aerial"
        # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://huggingface.co/spaces/BenjaminBruenau/rt-swe-bench"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
@@ -193,8 +193,8 @@ artifacts: []       # paths with logs, traces or profiles
 agents:
   - {name: "Claude Code", model: "Claude Opus 5.5 and Claude Fable 5.2 only a bit at the beginning, Claude Haiku 5.5 as helper"}
           # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "The whole benchmark: +7.4 points, 95% interval +0.0 to +15.1, drawn over groups of related tasks (seed 0). On the 161 tasks with a second seed of the base model, the base solves 80 and 90, ours 92. So one seed decides little. General checks, ours and the base: GPQA Diamond 164 and 162 of 198 questions, IFBench 70.0% and 70.0% of 300 prompts (loose), 68.3% and 67.7% (strict). The eval command needs one B200, 32 cores, 128 GB of free memory for its container, 200 GB of disk and internet, and took [TODO: minutes] minutes per seed on our machines. It builds C++ about 140 times per seed, so fewer cores or a memory limit make it slower. LEVELS=all in front of the eval script runs all 121 tasks of the four libraries, our results on them are a point too. The vLLM launch line is in competition/SUBMISSION.md. Training needs two B200s, 16 cores, 256 GB of memory and 400 GB of disk (competition/rtsafe/README.md, What the machine needs)"           # free form: anything else the judges should know
-limitations: "No gain on the benchmark's features 16 of 30 (base 18), joined faults 8 of 16 (base 8), joined hidden causes 0 of 7 (base 0), planted faults 27 of 38 (base 29) tasks, seed 0. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check counts what the loop does with its inputs, so a path that no probe runs is not checked. Solving a task is measured and not the worst time of a loop. Not tested on other languages than C++."     # free form: where it does not help, what it costs, what you did not test
+notes: "The whole benchmark: +2.8 points, 95% interval -2.4 to +7.7, drawn over groups of related tasks (seeds 0 and 1). The interval includes zero, so this is no proven gain over all tasks. General checks, ours and the base: GPQA Diamond 164 and 162 of 198 questions, IFBench 70.0% and 70.0% of 300 prompts (loose), 68.3% and 67.7% (strict). The eval command needs one B200, 32 cores, 128 GB of free memory for its container, 200 GB of disk and internet, and took 72 minutes per seed on our machines. It builds C++ about 140 times per seed, so fewer cores or a memory limit make it slower. LEVELS=all in front of the eval script runs all 121 tasks of the four libraries, our results on them are a point too. The vLLM launch line is in competition/SUBMISSION.md. Training needs two B200s, 16 cores, 256 GB of memory and 400 GB of disk (competition/rtsafe/README.md, What the machine needs)"           # free form: anything else the judges should know
+limitations: "No gain on the benchmark's census 6 of 12 (base 6), features 33 of 60 (base 37), joined hidden causes 0 of 14 (base 0), planted faults 57 of 76 (base 61), real problems 12 of 14 (base 12) tasks, seeds 0 and 1. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check counts what the loop does with its inputs, so a path that no probe runs is not checked. Solving a task is measured and not the worst time of a loop. Not tested on other languages than C++."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

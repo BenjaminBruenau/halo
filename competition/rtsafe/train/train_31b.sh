@@ -30,10 +30,14 @@ train() {
   shift 6
   [[ ! -e $run/done ]] || return 0
   mkdir -p "$run"
+  if [[ -n $(newest "$run") ]]; then
+    resume=(--resume_from_checkpoint=true)
+  else
+    rm -rf "$run" # left by a start that was cut off before its first checkpoint, Halo only trains into an empty folder
+  fi
   grep -qx -- "- $name" "$CONFIGS/$config"
-  sed "s#^- $name\$#- $rows#" "$CONFIGS/$config" > "$run/config.yaml"
-  [[ -z $(newest "$run") ]] || resume=(--resume_from_checkpoint=true)
-  halo launch "$method" "$run/config.yaml" --nproc 2 -a launcher-configs/accelerate/multigpu_dp_config.yaml -- \
+  sed "s#^- $name\$#- $rows#" "$CONFIGS/$config" > "$run.yaml"
+  halo launch "$method" "$run.yaml" --nproc 2 -a launcher-configs/accelerate/multigpu_dp_config.yaml -- \
     --model_name_or_path="$weights" --output_dir="$run" --gradient_accumulation_steps=4 --save_strategy=steps \
     --save_only_model=false "$@" "${resume[@]}"
   touch "$run/done"

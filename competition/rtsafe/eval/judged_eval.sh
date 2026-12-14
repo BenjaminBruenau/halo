@@ -28,6 +28,12 @@ BENCHMARK=$(realpath "$3")
 OUT=$(realpath -m "$4")/seed_$SEED
 REALCODE=competition/rtsafe/realcode/scripts
 mkdir -p "$OUT"
+# The sandboxes for model-written code run without root's special rights, so they enter only folders that are open to all.
+chmod a+rx "$4" "$OUT"
+for folder in "$PWD" "$BENCHMARK/tasks" "$OUT"; do
+  setpriv --bounding-set=-all ls "$folder" > /dev/null \
+    || { echo "The sandboxes cannot read $folder. Open it and the folders above it with chmod a+rx." >&2; exit 1; }
+done
 # The free memory decides how much is built at once. The container's own limit counts too, if it has one.
 GB_FREE=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
 LIMIT=$(cat /sys/fs/cgroup/memory.max)

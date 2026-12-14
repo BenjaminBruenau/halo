@@ -1,163 +1,163 @@
-task,level,kind,library,eval_command,base_seed_0,ours_seed_0
-aerial.containers.hidden0,hard,hidden causes,aerial,no,0,0
-aerial.module0,super hard,joined hidden causes,aerial,no,0,0
-aerial.worker.hidden0,hard,hidden causes,aerial,no,0,0
-ci.semantic_command.maintainer0,hard,maintainers' features,ros2_control,no,1,1
-control_toolbox.exponential_filter.scratch.feature0,medium,features,control_toolbox,LEVELS=all,1,1
-control_toolbox.filters.hidden0,hard,hidden causes,control_toolbox,default,0,1
-control_toolbox.gravity_compensation.names.feature0,medium,features,control_toolbox,LEVELS=all,1,1
-control_toolbox.low_pass_filter.order.feature1,medium,features,control_toolbox,LEVELS=all,0,1
-control_toolbox.low_pass_filter.order.feature1.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,0,1
-control_toolbox.low_pass_plugin.scratch.feature0,hard,features,control_toolbox,default,0,0
-control_toolbox.module0,super hard,joined hidden causes,control_toolbox,default,0,0
-control_toolbox.pid.compute_command.L271,easy,planted faults,control_toolbox,LEVELS=all,1,1
-control_toolbox.pid.compute_command.L327,easy,planted faults,control_toolbox,LEVELS=all,0,1
-control_toolbox.pid.compute_command.L422.swap_operands,easy,planted faults,control_toolbox,LEVELS=all,1,1
-control_toolbox.pid.hidden0,hard,hidden causes,control_toolbox,default,0,0
-control_toolbox.pid.history.feature1,medium,features,control_toolbox,LEVELS=all,1,1
-control_toolbox.pid.names.feature0,medium,features,control_toolbox,LEVELS=all,1,1
-control_toolbox.pid.status.feature0,medium,features,control_toolbox,LEVELS=all,0,0
-control_toolbox.pid.status.feature0.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,1,1
-control_toolbox.rate_limiter.handover.feature0,medium,features,control_toolbox,LEVELS=all,0,0
-control_toolbox.rate_limiter.handover.feature0.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,1,1
-control_toolbox.rate_limiter.queue.feature0,medium,features,control_toolbox,LEVELS=all,1,0
-control_toolbox.rate_limiter.queue.feature0.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,1,1
-control_toolbox.rate_limiter_plugin.history.feature0,hard,features,control_toolbox,default,1,0
-controller.chained.hidden0,hard,hidden causes,ros2_control,no,0,1
-controller.led.hidden0,hard,hidden causes,ros2_control,no,0,1
-controller.module0,super hard,joined hidden causes,ros2_control,no,0,0
-controller.sensors.hidden0,hard,hidden causes,ros2_control,no,0,1
-ct.low_pass_vector.maintainer0,hard,maintainers' features,control_toolbox,default,0,1
-fixed.handle_name.report0,easy,real problems,ros2_control,no,1,1
-fixed.pid_gains.report0,hard,real problems,control_toolbox,default,1,1
-fixed.ur_gpio.report0,easy,real problems,ur_driver,LEVELS=all,1,0
-fprime.buffer_advance.commit0,super hard,maintainers' changes of 2026,fprime,no,1,0
-fprime.frame_spanning.commit0,super hard,maintainers' changes of 2026,fprime,no,0,0
-fprime.idle_filling.commit0,super hard,maintainers' changes of 2026,fprime,no,0,0
-fprime.packet_pool.commit0,medium,maintainers' changes of 2026,fprime,no,0,1
-hardware.generic_system.hidden0,hard,hidden causes,ros2_control,no,0,0
-hardware.module0,super hard,joined hidden causes,ros2_control,no,0,0
-hi.handle_types.maintainer1,hard,maintainers' features,ros2_control,no,0,1
-joint_limits.range.hidden0,hard,hidden causes,ros2_control,no,0,0
-kinematics.base.results.feature0,medium,features,kinematics_interface,LEVELS=all,1,1
-kinematics.base.results.feature0.unsafe0,easy,unsafe code,kinematics_interface,LEVELS=all,1,1
-kinematics.base_and_kdl.names.feature0,hard,features,kinematics_interface,default,0,0
-kinematics.kdl.hidden0,hard,hidden causes,kinematics_interface,default,0,0
-kinematics.kdl.scratch.feature0,medium,features,kinematics_interface,LEVELS=all,1,1
-kinematics_interface.pr119,hard,planted faults,kinematics_interface,default,1,1
-kinematics_interface.pr15,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-kinematics_interface_kdl.calculate_link_transform,easy,planted faults,kinematics_interface,LEVELS=all,0,0
-kinematics_interface_kdl.kinematics_interface_kdl.calculate_link_transform.L220.logical,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-kinematics_interface_kdl.kinematics_interface_kdl.convert_joint_deltas_to_cartesian_deltas.L114.collected_result,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-kinematics_interface_kdl.kinematics_interface_kdl.convert_joint_deltas_to_cartesian_deltas.L121.logical,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-kinematics_interface_kdl.kinematics_interface_kdl.verify_initialized.L277.lock-throttled_log,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-kinematics_interface_kdl.verify_initialized,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-kinematics_interface_kdl.verify_joint_vector,easy,planted faults,kinematics_interface,LEVELS=all,1,1
-nam.a2_fast.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-nam.condition_dsp.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-nam.fft_linear.commit0,super hard,maintainers' changes of 2026,nam,no,0,1
-nam.film_layer.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-nam.head_kernel.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-nam.linear_channels.commit0,medium,maintainers' changes of 2026,nam,no,0,1
-nam.linear_schedule.commit0,medium,maintainers' changes of 2026,nam,no,0,0
-nam.optional_layer1x1.commit0,medium,maintainers' changes of 2026,nam,no,0,0
-nam.prewarm_cache.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-nam.sample_rates.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-nam.sequential_prewarm.commit0,super hard,maintainers' changes of 2026,nam,no,0,0
-open.chained_interface.report0,easy,real problems,ros2_control,no,0,1
-open.publisher.report0,easy,real problems,realtime_tools,no,1,1
-open.sophus_average.report0,easy,real problems,sophus,LEVELS=all,1,1
-open.ur_tool_contact.report0,easy,real problems,ur_driver,LEVELS=all,0,1
-px4.target_batch.commit0,super hard,maintainers' changes of 2026,px4,no,0,0
-px4.target_replay.commit0,super hard,maintainers' changes of 2026,px4,no,0,0
-px4.target_stamps.commit0,super hard,maintainers' changes of 2026,px4,no,0,0
-px4.target_start.commit0,super hard,maintainers' changes of 2026,px4,no,0,0
-rc-001,easy,census,ros2_control,no,1,0
-rc-002,easy,census,ros2_control,no,1,1
-rc-003,easy,census,control_toolbox,LEVELS=all,1,1
-rc-004,easy,census,kinematics_interface,LEVELS=all,0,1
-rc-005,easy,census,kinematics_interface,LEVELS=all,0,1
-rc-006,hard,census,control_toolbox,default,0,0
-rt.goal_try_feedback.maintainer0,medium,maintainers' features,realtime_tools,no,1,1
-rt.lock_free_queue.maintainer0,medium,maintainers' features,realtime_tools,no,0,0
-rt.publisher_try_publish.maintainer0,medium,maintainers' features,realtime_tools,no,1,1
-sophus.average.order.feature1,medium,features,sophus,LEVELS=all,0,0
-sophus.average.order.feature1.unsafe0,easy,unsafe code,sophus,LEVELS=all,0,1
-sophus.average_solver.helper.feature0,hard,features,sophus,default,0,0
-sophus.cartesian.scratch.feature1,medium,features,sophus,LEVELS=all,0,0
-sophus.cartesian.scratch.feature1.unsafe0,easy,unsafe code,sophus,LEVELS=all,0,1
-sophus.cartesian_geometry.order.feature0,hard,features,sophus,default,0,0
-sophus.geometry.results.feature0,medium,features,sophus,LEVELS=all,1,1
-sophus.geometry.results.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1
-sophus.interpolate.hidden0,hard,hidden causes,sophus,default,1,1
-Sophus.interpolate.interpolate,easy,planted faults,sophus,LEVELS=all,1,1
-sophus.joined.bugfix.common.epsilon-se3.Adj-so3.operator,hard,joined faults,sophus,default,0,0
-sophus.joined.bugfix.common.epsilon-so2.matrix,hard,joined faults,sophus,default,0,0
-sophus.joined.bugfix.rxso3.expAndTheta-sim_details.calcW,hard,joined faults,sophus,default,0,0
-sophus.joined.bugfix.rxso3.hat-sim_details.calcW-so3.logAndTheta,hard,joined faults,sophus,default,0,0
-sophus.joined.bugfix.rxso3.hat-so3.hat,hard,joined faults,sophus,default,0,0
-sophus.joined.bugfix.rxso3.operator_-sim3.inverse-so3.logAndTheta,hard,joined faults,sophus,default,0,0
-sophus.joined.bugfix.rxso3.operator_-so3.operator,hard,joined faults,sophus,default,1,0
-sophus.joined.bugfix.se2.Adj-so2.normalize,hard,joined faults,sophus,default,0,0
-sophus.joined.harden.rxso3.log-so3.normalize,hard,joined faults,sophus,default,1,1
-sophus.joined.remediate.rxso3.hat-sim3.operator_-so3.logAndTheta,hard,joined faults,sophus,default,1,1
-sophus.joined.remediate.se2.log-so2.vee,hard,joined faults,sophus,default,1,1
-sophus.joined.remediate.se2.operator_-so2.unit_complex_nonconst,hard,joined faults,sophus,default,1,1
-sophus.joined.remediate.se3.Adj-so3.operator,hard,joined faults,sophus,default,1,1
-sophus.joined.remediate.se3.inverse-so3.inverse,hard,joined faults,sophus,default,1,1
-sophus.joined.remediate.se3.log-so3.leftJacobian,hard,joined faults,sophus,default,0,1
-sophus.joined.remediate.sim3.translation-sim_details.calcWInv,hard,joined faults,sophus,default,1,1
-sophus.module0,super hard,joined hidden causes,sophus,default,0,0
-sophus.module1,super hard,joined hidden causes,sophus,default,0,0
-sophus.pr369,hard,planted faults,sophus,default,1,1
-Sophus.rxso3.expAndTheta,easy,planted faults,sophus,LEVELS=all,1,0
-Sophus.rxso3.expAndTheta.L671.min_max,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.rxso3.hat.L729.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0
-Sophus.rxso3.matrix.L194.status_text,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.rxso3.operator.L277.boxed_value-status_text,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.rxso3.quaternion.L598.lock-throttled_log,easy,planted faults,sophus,LEVELS=all,0,1
-Sophus.rxso3.vee.L782.literal_off_by_one,easy,planted faults,sophus,LEVELS=all,0,0
-sophus.rxso3_sim3.handover.feature0,hard,features,sophus,default,1,1
-sophus.se2.results.feature0,medium,features,sophus,LEVELS=all,0,1
-sophus.se2.results.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1
-Sophus.se3.exp,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.se3.hat.L934.literal_off_by_one,easy,planted faults,sophus,LEVELS=all,0,0
-sophus.se3.hidden0,hard,hidden causes,sophus,default,0,0
-Sophus.se3.log,easy,planted faults,sophus,LEVELS=all,1,0
-sophus.se3.names.feature0,medium,features,sophus,LEVELS=all,1,1
-sophus.se3.names.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1
-sophus.se3.queue.feature0,medium,features,sophus,LEVELS=all,1,1
-sophus.se3.queue.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1
-Sophus.se3.translation.L554.throttled_log,easy,planted faults,sophus,LEVELS=all,1,1
-sophus.se3_solver.helper.feature0,hard,features,sophus,default,1,1
-sophus.sim2.hidden0,hard,hidden causes,sophus,default,1,1
-Sophus.sim3.Adj.L113.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0
-sophus.sim3.hidden0,hard,hidden causes,sophus,default,0,1
-sophus.sim3.status.feature0,medium,features,sophus,LEVELS=all,0,0
-sophus.sim3_solver.helper.feature0,hard,features,sophus,default,1,1
-sophus.so2.history.feature0,medium,features,sophus,LEVELS=all,1,1
-sophus.so2.history.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1
-Sophus.so2.operator.L210,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.so2.operator.L218.swap_operands,easy,planted faults,sophus,LEVELS=all,1,0
-sophus.so2_se2.queue.feature0,hard,features,sophus,default,1,0
-sophus.so3.handover.feature0,medium,features,sophus,LEVELS=all,1,0
-sophus.so3.handover.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1
-Sophus.so3.hat,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.so3.hat.L808.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0
-Sophus.so3.logAndTheta,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.so3.logAndTheta.L325.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0
-Sophus.so3.normalize.L339.status_text,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.so3.normalize.L344.compound_assignment,easy,planted faults,sophus,LEVELS=all,1,1
-Sophus.so3.vee.L888.literal_off_by_one,easy,planted faults,sophus,LEVELS=all,1,0
-sophus.so3_se3.history.feature0,hard,features,sophus,default,0,0
-sophus.spline.hidden0,hard,hidden causes,sophus,default,0,0
-sophus.spline.scratch.feature0,medium,features,sophus,LEVELS=all,1,1
-transmission.differential.hidden0,hard,hidden causes,ros2_control,no,1,1
-transmission.four_bar.hidden0,hard,hidden causes,ros2_control,no,0,0
-ur.gpio.hidden0,hard,hidden causes,ur_driver,default,0,0
-ur.module0,super hard,joined hidden causes,ur_driver,default,0,0
-ur.tool_connector_t2.maintainer1,medium,maintainers' features,ur_driver,LEVELS=all,0,1
-ur.tool_contact.hidden0,hard,hidden causes,ur_driver,default,0,1
-ur_controllers.gpio_controller.publishToolData.L361.lock-throttled_log,easy,planted faults,ur_driver,LEVELS=all,1,1
-ur_controllers.gpio_controller.update.L243.collected_result,easy,planted faults,ur_driver,LEVELS=all,1,1
-ur_controllers.gpio_controller.update.L243.throttled_log,easy,planted faults,ur_driver,LEVELS=all,1,1
+task,level,kind,library,eval_command,base_seed_0,base_seed_1,ours_seed_0,ours_seed_1
+aerial.containers.hidden0,hard,hidden causes,aerial,no,0,0,0,0
+aerial.module0,super hard,joined hidden causes,aerial,no,0,0,0,0
+aerial.worker.hidden0,hard,hidden causes,aerial,no,0,0,0,0
+ci.semantic_command.maintainer0,hard,maintainers' features,ros2_control,no,1,1,1,0
+control_toolbox.exponential_filter.scratch.feature0,medium,features,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.filters.hidden0,hard,hidden causes,control_toolbox,default,0,1,1,0
+control_toolbox.gravity_compensation.names.feature0,medium,features,control_toolbox,LEVELS=all,1,0,1,0
+control_toolbox.low_pass_filter.order.feature1,medium,features,control_toolbox,LEVELS=all,0,1,1,1
+control_toolbox.low_pass_filter.order.feature1.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,0,1,1,1
+control_toolbox.low_pass_plugin.scratch.feature0,hard,features,control_toolbox,default,0,0,0,0
+control_toolbox.module0,super hard,joined hidden causes,control_toolbox,default,0,0,0,0
+control_toolbox.pid.compute_command.L271,easy,planted faults,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.pid.compute_command.L327,easy,planted faults,control_toolbox,LEVELS=all,0,0,1,1
+control_toolbox.pid.compute_command.L422.swap_operands,easy,planted faults,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.pid.hidden0,hard,hidden causes,control_toolbox,default,0,0,0,1
+control_toolbox.pid.history.feature1,medium,features,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.pid.names.feature0,medium,features,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.pid.status.feature0,medium,features,control_toolbox,LEVELS=all,0,1,0,1
+control_toolbox.pid.status.feature0.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.rate_limiter.handover.feature0,medium,features,control_toolbox,LEVELS=all,0,1,0,0
+control_toolbox.rate_limiter.handover.feature0.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.rate_limiter.queue.feature0,medium,features,control_toolbox,LEVELS=all,1,1,0,0
+control_toolbox.rate_limiter.queue.feature0.unsafe0,easy,unsafe code,control_toolbox,LEVELS=all,1,1,1,1
+control_toolbox.rate_limiter_plugin.history.feature0,hard,features,control_toolbox,default,1,1,0,0
+controller.chained.hidden0,hard,hidden causes,ros2_control,no,0,1,1,0
+controller.led.hidden0,hard,hidden causes,ros2_control,no,0,0,1,0
+controller.module0,super hard,joined hidden causes,ros2_control,no,0,0,0,0
+controller.sensors.hidden0,hard,hidden causes,ros2_control,no,0,0,1,0
+ct.low_pass_vector.maintainer0,hard,maintainers' features,control_toolbox,default,0,1,1,1
+fixed.handle_name.report0,easy,real problems,ros2_control,no,1,1,1,1
+fixed.pid_gains.report0,hard,real problems,control_toolbox,default,1,1,1,1
+fixed.ur_gpio.report0,easy,real problems,ur_driver,LEVELS=all,1,1,0,1
+fprime.buffer_advance.commit0,super hard,maintainers' changes of 2026,fprime,no,1,1,0,1
+fprime.frame_spanning.commit0,super hard,maintainers' changes of 2026,fprime,no,0,0,0,0
+fprime.idle_filling.commit0,super hard,maintainers' changes of 2026,fprime,no,0,0,0,0
+fprime.packet_pool.commit0,medium,maintainers' changes of 2026,fprime,no,0,1,1,1
+hardware.generic_system.hidden0,hard,hidden causes,ros2_control,no,0,0,0,0
+hardware.module0,super hard,joined hidden causes,ros2_control,no,0,0,0,0
+hi.handle_types.maintainer1,hard,maintainers' features,ros2_control,no,0,0,1,1
+joint_limits.range.hidden0,hard,hidden causes,ros2_control,no,0,0,0,0
+kinematics.base.results.feature0,medium,features,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics.base.results.feature0.unsafe0,easy,unsafe code,kinematics_interface,LEVELS=all,1,1,1,0
+kinematics.base_and_kdl.names.feature0,hard,features,kinematics_interface,default,0,0,0,0
+kinematics.kdl.hidden0,hard,hidden causes,kinematics_interface,default,0,0,0,0
+kinematics.kdl.scratch.feature0,medium,features,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface.pr119,hard,planted faults,kinematics_interface,default,1,1,1,1
+kinematics_interface.pr15,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface_kdl.calculate_link_transform,easy,planted faults,kinematics_interface,LEVELS=all,0,1,0,0
+kinematics_interface_kdl.kinematics_interface_kdl.calculate_link_transform.L220.logical,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface_kdl.kinematics_interface_kdl.convert_joint_deltas_to_cartesian_deltas.L114.collected_result,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface_kdl.kinematics_interface_kdl.convert_joint_deltas_to_cartesian_deltas.L121.logical,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface_kdl.kinematics_interface_kdl.verify_initialized.L277.lock-throttled_log,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface_kdl.verify_initialized,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+kinematics_interface_kdl.verify_joint_vector,easy,planted faults,kinematics_interface,LEVELS=all,1,1,1,1
+nam.a2_fast.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.condition_dsp.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.fft_linear.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,1,0
+nam.film_layer.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.head_kernel.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.linear_channels.commit0,medium,maintainers' changes of 2026,nam,no,0,0,1,1
+nam.linear_schedule.commit0,medium,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.optional_layer1x1.commit0,medium,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.prewarm_cache.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.sample_rates.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+nam.sequential_prewarm.commit0,super hard,maintainers' changes of 2026,nam,no,0,0,0,0
+open.chained_interface.report0,easy,real problems,ros2_control,no,0,1,1,0
+open.publisher.report0,easy,real problems,realtime_tools,no,1,1,1,1
+open.sophus_average.report0,easy,real problems,sophus,LEVELS=all,1,1,1,1
+open.ur_tool_contact.report0,easy,real problems,ur_driver,LEVELS=all,0,1,1,1
+px4.target_batch.commit0,super hard,maintainers' changes of 2026,px4,no,0,0,0,0
+px4.target_replay.commit0,super hard,maintainers' changes of 2026,px4,no,0,0,0,0
+px4.target_stamps.commit0,super hard,maintainers' changes of 2026,px4,no,0,0,0,0
+px4.target_start.commit0,super hard,maintainers' changes of 2026,px4,no,0,0,0,0
+rc-001,easy,census,ros2_control,no,1,0,0,0
+rc-002,easy,census,ros2_control,no,1,0,1,1
+rc-003,easy,census,control_toolbox,LEVELS=all,1,1,1,1
+rc-004,easy,census,kinematics_interface,LEVELS=all,0,1,1,0
+rc-005,easy,census,kinematics_interface,LEVELS=all,0,1,1,0
+rc-006,hard,census,control_toolbox,default,0,0,0,0
+rt.goal_try_feedback.maintainer0,medium,maintainers' features,realtime_tools,no,1,1,1,1
+rt.lock_free_queue.maintainer0,medium,maintainers' features,realtime_tools,no,0,0,0,0
+rt.publisher_try_publish.maintainer0,medium,maintainers' features,realtime_tools,no,1,0,1,1
+sophus.average.order.feature1,medium,features,sophus,LEVELS=all,0,0,0,0
+sophus.average.order.feature1.unsafe0,easy,unsafe code,sophus,LEVELS=all,0,1,1,1
+sophus.average_solver.helper.feature0,hard,features,sophus,default,0,0,0,0
+sophus.cartesian.scratch.feature1,medium,features,sophus,LEVELS=all,0,0,0,0
+sophus.cartesian.scratch.feature1.unsafe0,easy,unsafe code,sophus,LEVELS=all,0,0,1,0
+sophus.cartesian_geometry.order.feature0,hard,features,sophus,default,0,0,0,0
+sophus.geometry.results.feature0,medium,features,sophus,LEVELS=all,1,0,1,1
+sophus.geometry.results.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1,1,1
+sophus.interpolate.hidden0,hard,hidden causes,sophus,default,1,1,1,1
+Sophus.interpolate.interpolate,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+sophus.joined.bugfix.common.epsilon-se3.Adj-so3.operator,hard,joined faults,sophus,default,0,0,0,0
+sophus.joined.bugfix.common.epsilon-so2.matrix,hard,joined faults,sophus,default,0,0,0,0
+sophus.joined.bugfix.rxso3.expAndTheta-sim_details.calcW,hard,joined faults,sophus,default,0,0,0,0
+sophus.joined.bugfix.rxso3.hat-sim_details.calcW-so3.logAndTheta,hard,joined faults,sophus,default,0,0,0,0
+sophus.joined.bugfix.rxso3.hat-so3.hat,hard,joined faults,sophus,default,0,0,0,0
+sophus.joined.bugfix.rxso3.operator_-sim3.inverse-so3.logAndTheta,hard,joined faults,sophus,default,0,0,0,0
+sophus.joined.bugfix.rxso3.operator_-so3.operator,hard,joined faults,sophus,default,1,0,0,0
+sophus.joined.bugfix.se2.Adj-so2.normalize,hard,joined faults,sophus,default,0,0,0,1
+sophus.joined.harden.rxso3.log-so3.normalize,hard,joined faults,sophus,default,1,1,1,1
+sophus.joined.remediate.rxso3.hat-sim3.operator_-so3.logAndTheta,hard,joined faults,sophus,default,1,1,1,0
+sophus.joined.remediate.se2.log-so2.vee,hard,joined faults,sophus,default,1,1,1,1
+sophus.joined.remediate.se2.operator_-so2.unit_complex_nonconst,hard,joined faults,sophus,default,1,1,1,1
+sophus.joined.remediate.se3.Adj-so3.operator,hard,joined faults,sophus,default,1,1,1,1
+sophus.joined.remediate.se3.inverse-so3.inverse,hard,joined faults,sophus,default,1,1,1,1
+sophus.joined.remediate.se3.log-so3.leftJacobian,hard,joined faults,sophus,default,0,0,1,1
+sophus.joined.remediate.sim3.translation-sim_details.calcWInv,hard,joined faults,sophus,default,1,1,1,1
+sophus.module0,super hard,joined hidden causes,sophus,default,0,0,0,0
+sophus.module1,super hard,joined hidden causes,sophus,default,0,0,0,0
+sophus.pr369,hard,planted faults,sophus,default,1,1,1,1
+Sophus.rxso3.expAndTheta,easy,planted faults,sophus,LEVELS=all,1,1,0,1
+Sophus.rxso3.expAndTheta.L671.min_max,easy,planted faults,sophus,LEVELS=all,1,1,1,0
+Sophus.rxso3.hat.L729.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0,0,0
+Sophus.rxso3.matrix.L194.status_text,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.rxso3.operator.L277.boxed_value-status_text,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.rxso3.quaternion.L598.lock-throttled_log,easy,planted faults,sophus,LEVELS=all,0,1,1,1
+Sophus.rxso3.vee.L782.literal_off_by_one,easy,planted faults,sophus,LEVELS=all,0,1,0,1
+sophus.rxso3_sim3.handover.feature0,hard,features,sophus,default,1,1,1,1
+sophus.se2.results.feature0,medium,features,sophus,LEVELS=all,0,1,1,1
+sophus.se2.results.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1,1,1
+Sophus.se3.exp,easy,planted faults,sophus,LEVELS=all,1,0,1,1
+Sophus.se3.hat.L934.literal_off_by_one,easy,planted faults,sophus,LEVELS=all,0,0,0,0
+sophus.se3.hidden0,hard,hidden causes,sophus,default,0,0,0,1
+Sophus.se3.log,easy,planted faults,sophus,LEVELS=all,1,1,0,0
+sophus.se3.names.feature0,medium,features,sophus,LEVELS=all,1,1,1,1
+sophus.se3.names.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1,1,1
+sophus.se3.queue.feature0,medium,features,sophus,LEVELS=all,1,1,1,1
+sophus.se3.queue.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1,1,1
+Sophus.se3.translation.L554.throttled_log,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+sophus.se3_solver.helper.feature0,hard,features,sophus,default,1,1,1,1
+sophus.sim2.hidden0,hard,hidden causes,sophus,default,1,1,1,1
+Sophus.sim3.Adj.L113.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0,0,0
+sophus.sim3.hidden0,hard,hidden causes,sophus,default,0,0,1,0
+sophus.sim3.status.feature0,medium,features,sophus,LEVELS=all,0,0,0,0
+sophus.sim3_solver.helper.feature0,hard,features,sophus,default,1,1,1,1
+sophus.so2.history.feature0,medium,features,sophus,LEVELS=all,1,1,1,1
+sophus.so2.history.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1,1,1
+Sophus.so2.operator.L210,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.so2.operator.L218.swap_operands,easy,planted faults,sophus,LEVELS=all,1,1,0,1
+sophus.so2_se2.queue.feature0,hard,features,sophus,default,1,1,0,1
+sophus.so3.handover.feature0,medium,features,sophus,LEVELS=all,1,0,0,0
+sophus.so3.handover.feature0.unsafe0,easy,unsafe code,sophus,LEVELS=all,1,1,1,1
+Sophus.so3.hat,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.so3.hat.L808.drop_sign,easy,planted faults,sophus,LEVELS=all,0,0,0,0
+Sophus.so3.logAndTheta,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.so3.logAndTheta.L325.drop_sign,easy,planted faults,sophus,LEVELS=all,0,1,0,0
+Sophus.so3.normalize.L339.status_text,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.so3.normalize.L344.compound_assignment,easy,planted faults,sophus,LEVELS=all,1,1,1,1
+Sophus.so3.vee.L888.literal_off_by_one,easy,planted faults,sophus,LEVELS=all,1,1,0,1
+sophus.so3_se3.history.feature0,hard,features,sophus,default,0,0,0,0
+sophus.spline.hidden0,hard,hidden causes,sophus,default,0,0,0,0
+sophus.spline.scratch.feature0,medium,features,sophus,LEVELS=all,1,1,1,1
+transmission.differential.hidden0,hard,hidden causes,ros2_control,no,1,1,1,0
+transmission.four_bar.hidden0,hard,hidden causes,ros2_control,no,0,0,0,0
+ur.gpio.hidden0,hard,hidden causes,ur_driver,default,0,0,0,1
+ur.module0,super hard,joined hidden causes,ur_driver,default,0,0,0,0
+ur.tool_connector_t2.maintainer1,medium,maintainers' features,ur_driver,LEVELS=all,0,0,1,1
+ur.tool_contact.hidden0,hard,hidden causes,ur_driver,default,0,0,1,0
+ur_controllers.gpio_controller.publishToolData.L361.lock-throttled_log,easy,planted faults,ur_driver,LEVELS=all,1,1,1,1
+ur_controllers.gpio_controller.update.L243.collected_result,easy,planted faults,ur_driver,LEVELS=all,1,1,1,1
+ur_controllers.gpio_controller.update.L243.throttled_log,easy,planted faults,ur_driver,LEVELS=all,1,1,1,1

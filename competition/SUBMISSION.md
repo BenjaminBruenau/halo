@@ -9,7 +9,7 @@
 - Reference row (optimization tracks): none
 - Best-use tracks: modal, nebius, white-circle
 - Team lead: @BenjaminBruenau
-- Branch of the public fork that holds the final code: [TODO: work]
+- Branch of the public fork that holds the final code: work
 
 ## What changed and why
 
@@ -24,30 +24,30 @@ code, runs hidden tests and counts allocations, locks, waits and output in the l
 ## Result
 
 Our eval is **RT-SWE-Bench**: 162 tasks for coding agents in ten real C++ libraries, none of them in a training row. Tasks
-solved, seed 0:
+solved, seeds 0 and 1:
 
 | Level | Tasks | Base solves | Ours solves |
 |---|---|---|---|
-| Easy | 60 | 44 | 47 |
-| Medium | 28 | 15 | 18 |
-| Hard | 52 | 20 | 26 |
-| Super hard | 22 | 1 | 1 |
-| All | 162 | 80 | 92 |
-| **What the eval command runs:** hard and super hard in four libraries | 45 | 18 | 20 |
-| What it runs with `LEVELS=all` | 121 | 71 | 77 |
+| Easy | 60 | 44, 51 | 47, 46 |
+| Medium | 28 | 15, 16 | 18, 18 |
+| Hard | 52 | 20, 22 | 26, 22 |
+| Super hard | 22 | 1, 1 | 1, 1 |
+| All | 162 | 80, 90 | 92, 87 |
+| **What the eval command runs:** hard and super hard in four libraries | 45 | 18, 19 | 20, 21 |
+| What it runs with `LEVELS=all` | 121 | 71, 81 | 77, 78 |
 
-All 162 tasks: +7.4 points, 95% interval +0.0 to +15.1, drawn over groups of related tasks. On the 161 tasks with a second seed of the base model, the base solves 80 and 90, ours 92. So one seed decides little. Largest gains: hidden causes 9 of 19 (base 3), maintainers' features 6 of 7 (base 3), unsafe code 13 of 13 (base 10).
+All 162 tasks: +2.8 points, 95% interval -2.4 to +7.7, drawn over groups of related tasks. The interval includes zero, so this is no proven gain over all tasks. Largest gains: hidden causes 14 of 38 (base 8), maintainers' features 11 of 14 (base 6), maintainers' changes of 2026 6 of 38 (base 3).
 
 ## How to reproduce
 
-Training, two B200s, 103 minutes, in Halo's trainer image:
+Training, two B200s, 120 minutes (SFT 38, GRPO 65, the rest is the download and the merge), in Halo's trainer image:
 
 ```bash
-hf download BenjaminBruenau/rt-swe-train --repo-type dataset --local-dir ../rt-swe-rows && \
+hf download BenjaminBruenau/rt-swe-train-traces --repo-type dataset --local-dir ../rt-swe-rows && \
   bash competition/rtsafe/train/train_31b.sh ../rt-swe-rows ../rt-swe-out
 ```
 
-Eval, one B200, 32 cores, 128 GB of free memory, 200 GB of disk, [TODO: minutes] minutes per seed. **It runs 45 of the 162 tasks**, the
+Eval, one B200, 32 cores, 128 GB of free memory, 200 GB of disk, 72 minutes per seed (measured on one H200). **It runs 45 of the 162 tasks**, the
 hard and super hard ones of four libraries. 41 tasks need Docker images of their own. The other 121 (`LEVELS=all`) can take
 longer than your two hours. So compare its result with the row "What the eval command runs" and not with all 162. The
 command prints our numbers for the same tasks beside its own, and `competition/rtsafe/eval/our_results.csv` holds our result
@@ -74,7 +74,7 @@ VLLM_SERVER_URL=http://<host>:8000/v1 bash competition/rtsafe/eval/judged_eval.s
 
 ## Limits
 
-No gain on the benchmark's features 16 of 30 (base 18), joined faults 8 of 16 (base 8), joined hidden causes 0 of 7 (base 0), planted faults 27 of 38 (base 29) tasks, seed 0. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check sees only code that a test program of the loop runs. It counts calls and does not measure time. We tested
+No gain on the benchmark's census 6 of 12 (base 6), features 33 of 60 (base 37), joined hidden causes 0 of 14 (base 0), planted faults 57 of 76 (base 61), real problems 12 of 14 (base 12) tasks, seeds 0 and 1. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check sees only code that a test program of the loop runs. It counts calls and does not measure time. We tested
 C++ only.
 
 Limitations are in more detail in our writeup.

@@ -100,7 +100,9 @@ libraries. That needs the internet and takes about three minutes. ROS comes from
 the versions stay the same. The script stops with a message if something cannot be installed.
 
 The result is `<output dir>/seed_<seed>/summary.json`, with a line per repository, kind and level and one for all tasks
-together. Every session is stored beside it. A run that was cut off goes on with the same command.
+together. Every session is stored beside it. A run that was cut off goes on with the same command. The sandboxes for
+model-written code run without root's special rights. The script therefore opens the output folder to all users (`chmod a+rx`)
+and stops with a message if the checkout or the benchmark folder is closed to them.
 
 ### Compare a run with our results
 
@@ -113,8 +115,8 @@ python -m competition.rtsafe.eval.our_results <output dir of the base>/seed_0 <o
 python -m competition.rtsafe.eval.our_results
 ```
 
-The sessions are sampled, so two runs of the same model differ. The untouched model solved 18 and 19 of the 45 tasks with
-seeds 0 and 1, and 71 and 81 of the 121 tasks. A single run says little about a small difference.
+The sessions are sampled, so two runs of the same model differ. With seeds 0, 1 and 2 the untouched model solved 18, 19 and 19
+of the 45 tasks, and 71, 81 and 77 of the 121 tasks. A single run says little about a small difference.
 
 ### What the machine needs
 
@@ -132,7 +134,7 @@ second stage starts from merged weights, and 3 GB per checkpoint.
 
 One seed builds C++ about 140 times, 25 seconds each for the ROS libraries and 105 seconds for Sophus in the middle. The
 script starts one build per 18 GB of free memory and per two cores, so give the container no limits or high ones (`--cpus`,
-`--memory`). `BUILDS=<n>` sets the number by hand. [TODO: measured minutes per seed]
+`--memory`). `BUILDS=<n>` sets the number by hand. One seed took 72 minutes with one H200, 9 sessions and 8 builds at once.
 `SESSIONS=<n>` sets how many sessions run at once (default 14). Take 8 on a card with less memory than a B200.
 
 ### Run the whole benchmark
@@ -279,7 +281,9 @@ It holds the numbers we used, and `train/private_words/` the texts that helped t
 bash competition/rtsafe/train/build_rows.sh <data folder> <output folder>
 ```
 
-The finished rows of our model are in [rt-swe-train](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train).
+The finished rows of our model are in
+[rt-swe-train-traces](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train-traces), the training tasks in
+[rt-swe-train](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train).
 
 The injector builds its tasks in rungs of rising difficulty:
 
@@ -353,7 +357,7 @@ these answers itself. Most of the 90 sessions were held with the private texts d
 The GRPO groups hold two or more sessions of the SFT model on one task with different endings, at least one of them solved.
 These sessions had no help of any kind. No task of a benchmark library is in either set.
 
-Both files are in [rt-swe-train](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train) and the adapter is
+Both files are in [rt-swe-train-traces](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train-traces) and the adapter is
 [gemma-4-31b-rt-swe-lora](https://huggingface.co/BenjaminBruenau/gemma-4-31b-rt-swe-lora).
 
 ## Changes to Halo
