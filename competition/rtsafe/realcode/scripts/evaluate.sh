@@ -6,6 +6,7 @@
 # Prints one JSON line: {"task", "applied", "build", "F", "R", "tests", "probes", "logs"}.
 # F: the task's tests pass. R: none of the task's probes saw an allocation in its guarded cycles.
 # Edits to test files are dropped before scoring, as in SWE-bench: a patch must not pass by changing the tests.
+# DOCKER_OPTIONS adds options to docker run, such as "--cpuset-cpus 20-31 --memory 40g" on a machine that others use.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 TASK=$(realpath "$1")
@@ -27,7 +28,8 @@ NAMED=0
 # No network: parallel containers would otherwise discover each other's ROS 2 nodes in the package tests.
 PROBES="$HERE/$TARGET/probes"
 [[ -d "$TASK/probes" ]] && PROBES="$TASK/probes"
-docker run --rm --network none -e BUILD_NAMED_TESTS=$NAMED \
+# shellcheck disable=SC2086
+docker run --rm --network none ${DOCKER_OPTIONS:-} -e BUILD_NAMED_TESTS=$NAMED \
   -v "$PROBES:/ws/src/rtsafe_realcode_probes:ro" -v "$HERE/../scorer:/rtsafe/scorer:ro" \
   -v "$HERE/score_task.sh:/rtsafe/score_task.sh:ro" \
   -v "$TASK:/task:ro" -v "$LOG:/log" "$IMAGE" \

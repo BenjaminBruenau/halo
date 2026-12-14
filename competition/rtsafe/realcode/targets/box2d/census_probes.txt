@@ -1,0 +1,5 @@
+stack box2d_probe stack 200
+mixed_shapes box2d_probe mixed_shapes 200
+walkers box2d_probe walkers 200
+fast_balls box2d_probe fast_balls 200
+range_finder box2d_probe range_finder 200

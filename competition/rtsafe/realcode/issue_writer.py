@@ -44,10 +44,11 @@ Write the report in Markdown: a title line of plain words after "# ", then 3 to 
 - Plain words. No greeting and no sign-off."""
 IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*\b")
 # Names a report's code may use without the evidence showing them: C++ keywords and common standard names.
-COMMON_NAMES = set(
-    "auto bool char const double else false float for if int long nullptr return short signed size_t static_cast "
-    "std true unsigned void vector string array expected got Eigen VectorXd MatrixXd Zero".split()
-)
+COMMON_NAMES = {
+    "auto", "bool", "char", "const", "double", "else", "false", "float", "for", "if", "int", "long", "nullptr", "return",
+    "short", "signed", "size_t", "static_cast", "std", "true", "unsigned", "void", "vector", "string", "array",
+    "expected", "got", "Eigen", "VectorXd", "MatrixXd", "Zero",
+}
 LINE_REFERENCE = re.compile(r"\bline\s+\d+|\b[\w/.-]+\.(?:h|hh|hpp|hxx|c|cc|cpp|cxx):\d+", re.I)
 
 

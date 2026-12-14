@@ -5,8 +5,9 @@ kind (set by the miners): bugfix, partial (an emptied function), feature, remedi
 lock, a wait or output).
 
 ambiguity: what the task's text leaves open. A text can name the place to change (a function or one of the files), and
-it can say what is right (the failed check with its values, what the guard counted, a description of the function).
-low: both. medium: one of them. high: neither, such as a bug report that only lists the failing tests.
+it can say what is right (the failed check with its values, what the guard counted, the declarations of a feature, a
+description of the function). low: both. medium: one of them. high: neither, such as a bug report that only lists the
+failing tests.
 
 difficulty: how often reference models solve the task on their first answer. easy: at least half of their answers.
 medium: fewer. hard: none. Choose reference models that the benchmark does not compare. A label from a model's own
@@ -20,16 +21,19 @@ import argparse
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
 from competition.rtsafe.eval.repo_files_eval import Answer
-from competition.rtsafe.eval.repo_tasks import RepoTask, load_exported
+from competition.rtsafe.eval.repo_tasks import load_exported
 
 Level = Literal["low", "medium", "high"]
 Difficulty = Literal["easy", "medium", "hard"]
 COMMENT = re.compile(r"^\s*(//|/?\*)")
 MIN_COMMENT_WORDS = 5  # shorter ones are headings such as "// Getters"
+# A declaration inside a sentence, such as `void reset(int n);`. A mere name, such as `reset()`, is none.
+DECLARATION = re.compile(r"`[^`\n]*[\w>][ &*]+\w[\w:]*\([^`\n]*\)[^`\n]*`")
 
 
 def is_described(function: str, files: dict[str, str]) -> bool:
@@ -50,14 +54,15 @@ def is_described(function: str, files: dict[str, str]) -> bool:
     return False
 
 
-def ambiguity(kind: str, function: str | None, task: RepoTask) -> Level:
-    names_place = kind == "partial" or any(path in task.issue for path in task.files)
+def ambiguity(kind: str, issue: str, files: Iterable[str], described: bool = False) -> Level:
+    """files: paths of the files to change. described: whether a comment describes the emptied function (partial)."""
+    names_place = kind == "partial" or any(path in issue for path in files)
     if kind == "partial":
-        says_what = is_described(function, task.files)
+        says_what = described
     elif kind in ("remediate", "harden"):
         says_what = True
     else:
-        says_what = "```" in task.issue
+        says_what = "```" in issue or kind == "feature" and DECLARATION.search(issue) is not None
     return ("high", "medium", "low")[names_place + says_what]
 
 
@@ -82,7 +87,8 @@ def main() -> None:
     for task in load_exported(args.tasks):
         path = args.benchmark / "tasks" / task.id / "task.json"
         meta = json.loads(path.read_text())
-        meta["ambiguity"] = ambiguity(meta["kind"], meta.get("function"), task)
+        described = meta["kind"] == "partial" and is_described(meta["function"], task.files)
+        meta["ambiguity"] = ambiguity(meta["kind"], task.issue, task.files, described)
         meta["difficulty"] = difficulty(solved[task.id]) if solved[task.id] else None
         path.write_text(json.dumps(meta, indent=2) + "\n")
         table[meta["kind"], meta["ambiguity"], meta["difficulty"]] += 1

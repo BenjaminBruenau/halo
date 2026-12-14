@@ -82,7 +82,10 @@ def score(task_dir: Path, patch: str, log: Path, slots: threading.Semaphore) -> 
 
 def without_probes(task_dir: Path, out: Path, *left_out: str) -> Path:
     """A copy of a task that only builds and runs tests, without the files named in left_out."""
-    shutil.copytree(task_dir, out, ignore=shutil.ignore_patterns("probes", *left_out))
+    out.mkdir(parents=True)  # not with copytree, which also copies the rights: a frozen benchmark is read-only
+    for path in task_dir.iterdir():
+        if path.is_file() and path.name not in left_out:
+            shutil.copyfile(path, out / path.name)
     meta = json.loads((task_dir / "task.json").read_text())
     (out / "task.json").write_text(json.dumps(meta | {"probes": []}))
     return out

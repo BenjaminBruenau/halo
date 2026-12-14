@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rtsafe_realcode_probes</name>
+  <version>0.1.0</version>
+  <description>Probe that drives one of PX4's libraries under malloc-guard.</description>
+  <maintainer email="noreply@example.com">White Circle Halo team</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>cmake</buildtool_depend>
+  <depend>px4</depend>
+  <export>
+    <build_type>cmake</build_type>
+  </export>
+</package>

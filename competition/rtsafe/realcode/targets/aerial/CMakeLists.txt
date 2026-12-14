@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.23)
+project(aerial_task VERSION 0.1.0 LANGUAGES C CXX)
+
+# The log and task libraries of the framework with one test program per test file. They need no CUDA.
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(DEPENDENCIES /opt/aerial-deps CACHE PATH "Header-only dependencies and googletest")
+
+include(CTest)
+include(cmake/SystemLink.cmake)
+
+add_library(framework_options INTERFACE)
+add_library(framework::options ALIAS framework_options)
+add_library(framework_warnings INTERFACE)
+add_library(framework::warnings ALIAS framework_warnings)
+
+find_package(Threads REQUIRED)
+function(add_header_library name folder)
+    string(MAKE_C_IDENTIFIER ${name} target)
+    add_library(${target} INTERFACE)
+    target_include_directories(${target} SYSTEM INTERFACE ${DEPENDENCIES}/${folder})
+    add_library(${name} ALIAS ${target})
+endfunction()
+add_header_library(quill::quill quill/include)
+target_link_libraries(quill__quill INTERFACE Threads::Threads)
+add_header_library(wise_enum::wise_enum wise_enum)
+add_header_library(phmap::phmap parallel-hashmap)
+add_header_library(gsl-lite::gsl-lite gsl-lite/include)
+add_header_library(CUDA::nvtx3 nvtx/c/include)
+target_link_libraries(CUDA__nvtx3 INTERFACE ${CMAKE_DL_LIBS})
+
+add_subdirectory(framework/log/lib)
+add_subdirectory(framework/task/lib)
+
+if(BUILD_TESTING)
+    set(INSTALL_GTEST OFF)
+    add_subdirectory(${DEPENDENCIES}/googletest ${CMAKE_BINARY_DIR}/googletest EXCLUDE_FROM_ALL)
+    set(tests framework/task/tests)
+    foreach(test spinlock flat_map task_scheduler task_monitor bounded_queue memory_trigger timed_trigger task_worker task
+                 task_pool task_graph task_category task_utils task_visualizer time)
+        add_executable(${test}_tests ${tests}/${test}_tests.cpp ${tests}/log_env.cpp)
+        target_include_directories(${test}_tests PRIVATE ${tests})
+        target_link_libraries(${test}_tests PRIVATE framework::task GTest::gtest_main gsl-lite::gsl-lite)
+        add_test(NAME ${test}_tests COMMAND ${test}_tests)
+    endforeach()
+endif()

@@ -110,8 +110,8 @@ Write a component for the benchmark.
 Component: {name} (class `{cls}`), domain {domain}: {summary}
 
 Follow the rules for the component and for `test.cpp` above. Write four files:
-1. `spec.md`: what the component computes, its exact public API (every public method's signature, and which run on
-   the real-time thread), its parameters (name, type, meaning, default), its behavior on every rare event, every size
+1. `spec.md`: what the component computes, its exact public API as `stub.hpp` declares it (every public method's
+   signature, and which run on the real-time thread), its parameters (name, type, meaning, default), its behavior on every rare event, every size
    limit, and the statement that the real-time methods must not allocate, free, lock, wait or do I/O. A second
    engineer will implement it from `spec.md` and `stub.hpp` alone and must get every result the test checks, so state
    the timing exactly: what the first `update()` after `activate()` reads and publishes, in which cycle a new input
@@ -119,7 +119,11 @@ Follow the rules for the component and for `test.cpp` above. Write four files:
 2. `reference.hpp`: a correct implementation that follows the rules.
 3. `stub.hpp`: the same public API. Each method does nothing and returns a default value (`ok`, 0, false, an empty
    result), with a `// TODO` comment.
-4. `test.cpp`: the test."""
+4. `test.cpp`: the test.
+
+The three files agree on the public API. `test.cpp` uses only what `stub.hpp` declares, because our checks compile
+the test with the stub as well. `spec.md` describes exactly that API: the same namespace (or none), class name,
+members and signatures, and nothing `stub.hpp` lacks."""
 
 SECOND_REFERENCE = """\
 Implement the component specified below. Follow the rules for the component above.
@@ -185,8 +189,9 @@ into `test.cpp`, ran the test and found a problem:
 {problem}
 
 Fix the problem. The rules for the component and for `test.cpp` above still hold. Change only what is needed
-and keep the class name and the public API from `spec.md`. Answer with every file you changed (`spec.md`,
-`reference.hpp`, `test.cpp`), complete.
+and keep the class name. `spec.md`, `stub.hpp` and `test.cpp` must agree on the public API: the test uses only what
+the stub declares, and the spec describes exactly that API. Answer with every file you changed (`spec.md`,
+`reference.hpp`, `stub.hpp`, `test.cpp`), complete.
 
 `spec.md`:
 {spec}
@@ -194,6 +199,11 @@ and keep the class name and the public API from `spec.md`. Answer with every fil
 `reference.hpp`:
 ```cpp
 {reference}
+```
+
+`stub.hpp`:
+```cpp
+{stub}
 ```
 
 `test.cpp`:
@@ -212,7 +222,7 @@ The model we train will also see only `spec.md` and `stub.hpp`, so every result 
 make `spec.md` exact about it, for example what the first `update()` after `configure()` or `activate()` publishes,
 in which cycle a new input takes effect, the order of the steps within one cycle, or how values are clamped. If the
 test checks a detail that the spec does not need to fix, remove or loosen that check instead. Keep the class name
-and the public API. The rules for the component and for `test.cpp` above still hold.
+and the public API, and name nothing in `spec.md` that `stub.hpp` does not declare. The rules for the component and for `test.cpp` above still hold.
 
 Answer with every file you changed (`spec.md`, `reference.hpp`, `test.cpp`), complete.
 
@@ -242,12 +252,17 @@ benchmark's test and found a problem:
 
 {spec}
 
+The header you started from:
+```cpp
+{stub}
+```
+
 Your implementation:
 ```cpp
 {reference}
 ```
 
-Fix it. The rules for the component above still hold. Keep the public API exactly. Write one file,
+Fix it. The rules for the component above still hold. Keep the public API of the header exactly. Write one file,
 `reference.hpp`, complete."""
 
 

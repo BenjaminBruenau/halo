@@ -1,9 +1,9 @@
-"""Framework-level tasks (decision D53): a paid model on Azure AI Foundry writes a controller component on the rtfw
+"""Framework-level tasks: a paid model on Azure AI Foundry writes a controller component on the rtfw
 framework (spec.md, reference.hpp, stub.hpp, test.cpp), its checker model (set per author in the config, possibly the
 same model in a separate request) writes a second reference from the spec and the stub, and the gates (gates.py)
-decide. Once G1 and G2 pass, the author writes variants of the reference that passed, for G3: allocating ones
-(remediate tasks) and ones that lock, wait, sleep or do I/O (harden tasks, judged by R+). A failed G1 or G2 goes back
-to the author of the failing file, each model at most its repair_rounds times. When only the two references disagree
+decide. Once G0, G1 and G2 pass, the author writes variants of the reference that passed, for G3: allocating ones
+(remediate tasks) and ones that lock, wait, sleep or do I/O (harden tasks, judged by R+). A failed G0, G1 or G2 goes
+back to the author of the failing file, each model at most its repair_rounds times. When only the two references disagree
 on a result, the author first makes the spec exact, then the checker repairs. Labels come from the scorer only.
 
 Every request goes through budget.py, so the ledger holds every token and dollar. Answers are saved before they are
@@ -317,18 +317,24 @@ def _repair_requests(gen: Generator, idea: Idea, kernel_dir: Path, result: GateR
     not one we repair. A failing second reference is repaired alongside the kernel when the fault is its own (its code
     does not build, it crashes where the first does not, or it fails the real-time checks). When the kernel passes and
     the second reference only gets other results, the author and the checker take turns: the author makes the spec
-    exact first, because the trained model sees only the spec and the stub."""
+    exact first, because the trained model sees only the spec and the stub. G0 holds before any of these, so the test
+    builds with the stub and a build error of the second reference means it left the stub's API."""
     rejected = result.rejected or ""
     spec = (kernel_dir / "spec.md").read_text()
     checker = gen.config.models[idea.generator].checker
     left = _repairs_left(gen, idea, prov)
     requests: list[tuple[str, RepairKind, str]] = []
     problem = None
-    if rejected.startswith("G1") and result.g1 is not None and "coverage" not in rejected:
+    if rejected.startswith("G0") and result.g0 is not None:
+        problem = ("stub.hpp does not compile and link with test.cpp, so the test uses something the stub does not "
+                   f"declare, or the stub declares a method without a body. Compiler errors:\n"
+                   f"{result.g0.stub.build_error or '(no compiler message captured)'}\n"
+                   "test.cpp may use only the public API that stub.hpp declares and spec.md describes. Make the three "
+                   "files agree: add what the test needs to spec.md and stub.hpp, or let test.cpp use the public API.")
+    elif rejected.startswith("G1") and result.g1 is not None and "coverage" not in rejected:
         first, second = result.g1.references["reference.hpp"], result.g1.references["reference_2.hpp"]
-        test_broken = "test.cpp:" in second.build_error and "kernel.hpp:" not in second.build_error
         crashed_alone = second.F != 1 and not second.mismatch and not (first.F != 1 and not first.mismatch)
-        own_fault = (second.build != 1 and not test_broken) or (second.build == 1 and second.F == 1) or crashed_alone
+        own_fault = second.build != 1 or second.F == 1 or crashed_alone
         disagrees = (is_clean(first) and second.build == 1 and second.F != 1 and bool(second.mismatch)
                      and second.R == 1 and second.Rplus == 1)
         spec_turn = disagrees and left["spec"] > 0 and (not prov.repairs or prov.repairs[-1].kind != "spec")
@@ -340,7 +346,7 @@ def _repair_requests(gen: Generator, idea: Idea, kernel_dir: Path, result: GateR
         elif not is_clean(second) and (is_clean(first) or own_fault):
             requests.append((checker, "second", prompts.fill(
                 prompts.REPAIR_SECOND, problem=_verdict_problem(second), spec=spec,
-                reference=(kernel_dir / "reference_2.hpp").read_text())))
+                stub=(kernel_dir / "stub.hpp").read_text(), reference=(kernel_dir / "reference_2.hpp").read_text())))
         if not is_clean(first):
             problem = _verdict_problem(first)
             if first.build == 1 and first.mismatch and first.mismatch == second.mismatch:
@@ -364,8 +370,8 @@ def _repair_requests(gen: Generator, idea: Idea, kernel_dir: Path, result: GateR
                    + "\nAdd checks to test.cpp that catch such changes.")
     if problem is not None:
         requests.append((idea.generator, "kernel", prompts.fill(
-            prompts.REPAIR_KERNEL, problem=problem, spec=spec,
-            reference=(kernel_dir / "reference.hpp").read_text(), test_cpp=(kernel_dir / "test.cpp").read_text())))
+            prompts.REPAIR_KERNEL, problem=problem, spec=spec, reference=(kernel_dir / "reference.hpp").read_text(),
+            stub=(kernel_dir / "stub.hpp").read_text(), test_cpp=(kernel_dir / "test.cpp").read_text())))
     return [r for r in requests if left[r[1]] > 0]
 
 
@@ -445,7 +451,7 @@ def _variants(gen: Generator, idea: Idea, kernel_dir: Path, prov: Provenance) ->
 def _gate_and_repair(gen: Generator, idea: Idea, kernel_dir: Path, prov: Provenance, malloc_guard: Path,
                      jobs: int) -> Provenance:
     """Gates, then repairs by the author of each failing file while that model has repairs left, until the gates
-    accept or no repair is left. The variants for G3 are written once G1 and G2 pass, from the reference that passed.
+    accept or no repair is left. The variants for G3 are written once G0 to G2 pass, from the reference that passed.
     Repairs already in prov count against the budgets."""
     config = gen.config
     answers = kernel_dir / "answers"
@@ -472,7 +478,7 @@ def _gate_and_repair(gen: Generator, idea: Idea, kernel_dir: Path, prov: Provena
             if kind == "second":
                 fixed = {"reference_2.hpp": fixed["reference.hpp"]} if "reference.hpp" in fixed else {}
             else:
-                fixed = {name: body for name, body in fixed.items() if name in ("spec.md", "reference.hpp", "test.cpp")}
+                fixed = {name: body for name, body in fixed.items() if name in KERNEL_FILES}
                 if "test.cpp" in fixed:
                     fixed["test.cpp"] = TEST_INCLUDE.sub('#include "kernel.hpp"', fixed["test.cpp"])
             for name, body in fixed.items():
@@ -621,7 +627,7 @@ def _stage(prov: Provenance) -> str:
 
 def report(out: Path, ledger: Path | None) -> None:
     provs = [Provenance.model_validate_json(p.read_text()) for p in sorted(out.glob("candidates/*/provenance.json"))]
-    stages = ["accepted", "format", "G1 verdict", "G1 coverage", "G2", "G3", "error", "open"]
+    stages = ["accepted", "format", "G0", "G1 verdict", "G1 coverage", "G2", "G3", "error", "open"]
     print("\n| Generator | Candidates | " + " | ".join(stages) + " | after repair | USD | USD per accepted | "
           "tokens per accepted |")
     print("|---|---|" + "---|" * len(stages) + "---|---|---|---|")
@@ -653,17 +659,19 @@ def report(out: Path, ledger: Path | None) -> None:
 
 def cmd_selftest(args: argparse.Namespace) -> None:
     """The gates on the hand-written fixtures, without a model: each must pass with its reference as the second one,
-    keeping every fixture variant in its kind (allocating or hazard, as named in FIXTURE_VARIANTS), and a copy whose
-    test checks nothing must fail G2."""
+    keeping every fixture variant in its kind (allocating or hazard, as named in FIXTURE_VARIANTS), a copy whose test
+    checks nothing must fail G2, and a copy whose stub declares nothing must fail G0."""
     config = GeneratorConfig.model_validate_json(args.config.read_text())
     ok = True
     with tempfile.TemporaryDirectory(dir=args.work) as tmp:
         for fixture in sorted(FIXTURES.iterdir()):
-            for weak in (False, True):
-                kernel_dir = Path(tmp) / f"{fixture.name}{'_weak' if weak else ''}"
+            for case, expected in (("", None), ("weak", "G2"), ("empty_stub", "G0")):
+                kernel_dir = Path(tmp) / f"{fixture.name}{'_' + case if case else ''}"
                 shutil.copytree(fixture, kernel_dir)
                 shutil.copy(kernel_dir / "reference.hpp", kernel_dir / "reference_2.hpp")
-                if weak:  # every check still evaluates its expression, so the calls in it run, and then passes
+                if case == "empty_stub":
+                    (kernel_dir / "stub.hpp").write_text("#pragma once\n")
+                if case == "weak":  # every check still evaluates its expression, so the calls in it run, and then passes
                     test = (kernel_dir / "test.cpp").read_text().replace(
                         '#include "rtk/check.hpp"\n',
                         '#include "rtk/check.hpp"\n#define expect(run, ok, ...) expect(run, ((void)(ok), true))\n'
@@ -674,7 +682,7 @@ def cmd_selftest(args: argparse.Namespace) -> None:
                     result = gate_variants(kernel_dir, result, sorted((kernel_dir / "variants").glob("*.hpp")),
                                            args.malloc_guard, args.jobs)
                 kept = (result.g3.kept, result.g3.kept_hazard) if result.g3 else None
-                passed = (result.rejected is not None and result.rejected.startswith("G2")) if weak else \
+                passed = (result.rejected or "").startswith(expected) if expected else \
                     result.rejected is None and kept == FIXTURE_VARIANTS[fixture.name]
                 ok &= passed
                 coverage = result.g1.coverage.fraction if result.g1 and result.g1.coverage else None

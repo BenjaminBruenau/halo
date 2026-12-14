@@ -109,9 +109,17 @@ GPUS=0 bash competition/rtsafe/eval/vllm_serve.sh <model dir> <served name> 1 32
 
 ## Real-code tasks
 
-`realcode/` holds one folder per repository family under `targets/` (Ruckig, Q, RTNeural, Sophus, and the ros2_control family in
-`realcode/` itself). Each has a Docker image at a pinned commit and probes, small programs that run the library's
-real-time calls under the guard. Coverage of the tests and probes tells us which functions run in every cycle. From
+`realcode/` holds one folder per library under `targets/`. A library is on one side only:
+
+| Side | Libraries |
+|---|---|
+| Training | Ruckig, Q, RTNeural, Box2D, GeographicLib, qpmad, RBDL and ReactPhysics3D |
+| Quick test of a trained model on libraries it has not seen | iir1 and kalman, drawn by lot |
+| Benchmark | Sophus, NeuralAmpModelerCore, PX4, F Prime, the NVIDIA Aerial framework and the ros2_control family (in `realcode/` itself) |
+
+Each has a Docker image at a pinned commit and probes, small programs that run the library's
+real-time calls under the guard. Where a library has few tests, its probes also add up the results of the loops and fail
+when a sum changes (`scorer/include/rtswe_eval/library_probe.hpp`). Coverage of the tests and probes tells us which functions run in every cycle. From
 those functions and from the files around them we make the tasks:
 
 - `partial_tasks.py` removes one function body.
@@ -131,6 +139,15 @@ those functions and from the files around them we make the tasks:
 - `hidden_causes.py` starts from clean code and puts back two to four separate causes of allocations, most of them inside
   a call to another library. A strong model writes them, and each one has to pass all tests and be unsafe on its own. So an
   answer that repairs only what shows passes the tests and stays unsafe.
+- `join_hidden.py` puts the causes of two or three of these tasks into one library at once, with the tests and loops of
+  all of them. No model is involved.
+- `commit_tasks.py` turns a recent change of the maintainers into a task, also a large one over many files. Their code is
+  the reference and their tests are the hidden tests. A strong model writes only the task text and the real-time loop.
+- `heap_facts.py` and `cause_reviews.py` make short questions with a measured answer: which of these small functions take
+  heap memory in every cycle, and which lines of this library code do. `graded_answers.py` asks a model, grades by a fixed
+  rule and turns right answers into training rows. An answer is right only if it names every place and no other one.
+- `edit_practice.py` makes short exercises in exact edits. The 31B often takes the tab behind the line number of a file
+  listing for a part of the line, so its edits fail in code that is indented with tabs.
 - `test_writer.py` lets a strong model write hidden tests for functions whose own tests are weak.
 - `more_cases.py` adds test cases to a task whose tests miss too many planted mistakes. The right code has to pass them
   three times, and `task.json` names every added case.
@@ -157,6 +174,17 @@ VLLM_SERVER_URL=http://<host>:<port>/v1 python -m competition.rtsafe.realcode.ag
   --model <served name> --check tests --tools fixed --thinking --out <sessions dir>
 ```
 
+Every reply and every check result is on disk before the session goes on (`session_journal.py`), so the same command goes
+on where a broken session stopped. Three options help a model in sessions that become training rows. `--advice` ends the
+instructions with a private note. `--early` ends the result of the third reply with private words, for a model that forgets
+the note. `--coach` ends the first clean checks with private words, at the moment when a model tends to stop, and puts edits
+right whose lines are all indented by the same amount too much or too little. `train/session_rows.py` takes these texts out
+of the rows, with every sentence of the reasoning that speaks of them or quotes them. Never use these options to measure a
+model.
+
+Every check starts a container that compiles C++. `DOCKER_OPTIONS` sets its limits, for example
+`DOCKER_OPTIONS="--cpus 8 --memory 32g"`, and `--jobs` sets how many run at once.
+
 `rt_swe_bench_agent.py` runs the same agent on RT-SWE-Bench's real repository tasks, scored by the benchmark's own script.
 
 For single answers the model writes SEARCH/REPLACE edits. `--thinking` lets Gemma 4 reason first, and the server then needs
@@ -176,11 +204,23 @@ its base. All commands take `--help`.
 | `train/kernel_bugs.py` | No rows: exports the kernel tasks and planted-bug kernels in the form of real-code tasks |
 | `train/edit_rows.py` | Verified single answers on kernels and real code, word for word |
 | `train/session_rows.py` | Whole solved agent sessions (`eval/kernel_agent.py`, `realcode/agent.py`), with tool names drawn per task |
-| `train/session_groups.py` | Offline GRPO groups from several agent sessions on one task |
+| `realcode/second_look.py` | No rows: new ends for agent sessions in which the model searches once more when the tests pass |
+| `realcode/graded_answers.py` | Right answers to the measured questions about heap memory |
+| `realcode/edit_practice.py` | Exact edits in real files, checked against the file as it should be |
+| `train/session_groups.py` | Offline GRPO groups from several agent sessions on one task, graded by how each one ended and by the share of the causes it repaired |
 | `train/agent_rows.py` | Offline GRPO groups from episodes of RT-SWE-Bench's agent, and those episodes scored under R+ |
 | `train/grpo_data.py` | Offline GRPO groups from several answers to one task, with a graded reward |
 | `train/replay_rows.py` | General prompts answered by the base model itself, with or without thinking, against forgetting |
-| `train/mix_rows.py` | One shuffled set from all of these, with a chosen share of replay rows |
+| `train/mix_rows.py` | One shuffled set from all of these, with a chosen share of replay rows and a limit for each library |
+
+`train/build_rows.sh` builds the 31B's whole set in one command, from the sessions and answers that the untouched 31B wrote.
+It holds the numbers we used, and `train/private_words/` the texts that helped the model in its sessions. No row holds them:
+
+```bash
+bash competition/rtsafe/train/build_rows.sh <data folder> <output folder>
+```
+
+[TODO: the Hugging Face address of the data folder]
 
 The injector builds its tasks in rungs of rising difficulty:
 
@@ -209,11 +249,22 @@ whitehalo launch sft <copy of a config with your rows> --gpus 0 -- \
 ```
 
 `configs/sft-gemma4-e4b-rtsafe-lora.yaml` trains the E4B on one 48 GB GPU and `configs/sft-gemma4-31b-rtsafe-lora.yaml`
-the 31B on two 80 GB GPUs, both on full bf16 weights. Whole agent sessions of up to 40,000 tokens need a larger card:
-`train/modal_sft.py` trains the 31B on one or two B200s on Modal and holds the command in its first lines.
-`configs/offline-grpo-gemma4-e4b-rtsafe-lora.yaml` runs offline GRPO on graded groups. After training,
-`scripts/after_training/merge_peft_adapters.py` merges the adapter and
-`scripts/after_training/reattach_vision_tower.py` puts the other towers back for serving.
+the 31B on two 180 GB GPUs, both on full bf16 weights. Its rows are whole agent sessions of up to 40,000 tokens, rows
+under 11,000 tokens also fit on two 80 GB GPUs. `train/modal_sft.py` trains the 31B on one or two B200s on Modal and
+holds the command in its first lines.
+`configs/offline-grpo-gemma4-e4b-rtsafe-lora.yaml` runs offline GRPO on graded groups. The 31B has the same config
+(`configs/offline-grpo-gemma4-31b-rtsafe-lora.yaml`), and `train/modal_sft.py --method grpo/offline` runs it on one or two
+B200s. With `--start` it goes on from the adapter of an earlier run, which it merges into the weights first.
+
+After training, vLLM serves the adapter beside the untouched model. Two adapters that were trained one after the other
+become one for the untouched model, so nobody has to load merged weights:
+
+```bash
+python -m competition.rtsafe.train.join_adapters --adapters <SFT adapter> <GRPO adapter> --out <folder>
+```
+
+`scripts/after_training/merge_peft_adapters.py` merges an adapter into the weights instead, and
+`scripts/after_training/reattach_vision_tower.py` then puts the other towers back for serving.
 
 [TODO: the final recipe, its command and its results]
 
@@ -252,5 +303,7 @@ It exits with status 1 when any verdict differs. On 12 December 2026 all 521 sto
   kernels are in our training split. Its real repository tasks are used only for testing.
 - malloc-guard by Intrinsic (Apache-2.0), built from source at commit `cb7c4459`.
 - libclang 18.1.1 from PyPI.
-- The mined repositories: Ruckig (MIT), Q (MIT), RTNeural (BSD-3-Clause), Sophus (MIT) and the ros2_control family
-  (mostly Apache-2.0).
+- The mined repositories: Ruckig (MIT), Q (MIT), RTNeural (BSD-3-Clause), Box2D (MIT), GeographicLib (MIT), qpmad
+  (Apache-2.0), RBDL (zlib), ReactPhysics3D (zlib), iir1 (MIT), kalman (MIT), Sophus (MIT), the ros2_control family
+  (mostly Apache-2.0), NeuralAmpModelerCore (MIT), PX4 (BSD-3-Clause), F Prime (Apache-2.0) and the NVIDIA Aerial
+  framework (Apache-2.0).

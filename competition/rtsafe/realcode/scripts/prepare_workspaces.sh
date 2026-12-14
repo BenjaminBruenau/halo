@@ -56,6 +56,10 @@ else
     "http://snapshots.ros.org/jazzy/$ROS_SNAPSHOT/ubuntu noble main" > /etc/apt/sources.list.d/ros-snapshot.list
   update
   install libexpected-dev "${ROS_PACKAGES[@]/#/ros-jazzy-}"
+  # A test of the UR driver uses the states of a lifecycle node and gets their header through this one. The packaged
+  # version no longer includes it, the version that the tasks were made with does.
+  sed -i '0,/^#include "/s//#include "lifecycle_msgs\/msg\/state.hpp"\n&/' \
+    /opt/ros/jazzy/include/controller_interface/controller_interface/controller_interface_base.hpp
   mkdir -p /ws/src/rtsafe_realcode_probes && cd /ws
   clone ros-controls/control_toolbox control_toolbox 4.11.1
   clone ros-controls/kinematics_interface kinematics_interface 1.7.1

@@ -39,6 +39,15 @@ ASKED, ASKED_HIDDEN, MIN_CAUSES = 4, 3, 2
 REPEATS = 3
 MAX_TOKENS = 49152
 CAUSE = re.compile(r"(?m)^## Cause \d+: (hidden|visible)[^\n]*$")
+HEADERS = {  # names of the standard library and the header that a file needs for them
+    "algorithm": "sort|stable_sort|stable_partition|inplace_merge|copy|transform|max_element|min_element|find_if|any_of|reverse",
+    "any": "any|any_cast|make_any", "array": "array", "deque": "deque", "functional": "function|bind|reference_wrapper",
+    "list": "list", "map": "map|multimap", "memory": "shared_ptr|unique_ptr|make_shared|make_unique",
+    "numeric": "accumulate|inner_product|iota|partial_sum", "optional": "optional|make_optional|nullopt",
+    "queue": "queue|priority_queue", "set": "set|multiset", "sstream": "stringstream|ostringstream|istringstream",
+    "stack": "stack", "string": "string|to_string", "tuple": "tuple|make_tuple|tie", "unordered_map": "unordered_map",
+    "unordered_set": "unordered_set", "utility": "pair|make_pair|move|swap|exchange", "valarray": "valarray",
+    "variant": "variant|visit", "vector": "vector"}
 SYSTEM = f"""You prepare exercises for engineers who have to make existing C++ control code real-time safe. The repository
 is {{repo}}. You get files whose code runs in every cycle of a real-time loop, and the program that runs this loop. Today
 no cycle allocates, locks, waits or prints. Write how the same code could have looked before somebody cleaned it: the same
@@ -60,6 +69,9 @@ this exercise, no name that gives it away.
 - The results stay the same up to rounding. Use no library that the files do not use already, apart from the C++ standard
 library. Signatures of public functions stay as they are. Types of private members and helpers may change. Edit
 the library's files only, never the program with the loop.
+- The code compiles with each cause alone. Declare a helper before its first use and outside of other functions, spell out
+types that only a class knows, call .data() where a pointer is expected. A new member needs its declaration: without the
+class's header among the files write a static function.
 
 Think about which lines the loop really reaches and what the compiler does there: a string of up to 15 characters, a
 std::function around at most 16 bytes and a matrix of fixed size take no memory, and a vector that gets a value of its own
@@ -103,6 +115,25 @@ def difference(old: dict[str, str], new: dict[str, str]) -> str:
     return "".join(file_patch(p, old[p], new[p]) for p in old if old[p] != new[p])
 
 
+def with_headers(old: dict[str, str], new: dict[str, str]) -> dict[str, str]:
+    """new with the standard headers that its changed files need now and do not include: authors forget them."""
+    def add(path: str, text: str) -> str:
+        names = [set(re.findall(r"std::(\w+)", t)) for t in (old[path], text)]
+        missing = [h for h, of in HEADERS.items() if (names[1] - names[0]) & set(of.split("|"))
+                   and not re.search(rf"(?m)^\s*#\s*include\s*<{h}>", text)]
+        first = re.search(r"(?m)^[ \t]*#[ \t]*include\b", text)
+        at = first.start() if first else 0
+        return text[:at] + "".join(f"#include <{h}>\n" for h in missing) + text[at:]
+
+    return {path: text if text == old[path] else add(path, text) for path, text in new.items()}
+
+
+def with_causes(clean: dict[str, str], causes: list[Cause]) -> tuple[dict[str, str], list[str]]:
+    """The clean code with these causes in it and the errors of edits that do not apply to it."""
+    new, errors, _ = apply_edits(clean, [e for c in causes for e in c.edits])
+    return with_headers(clean, new), errors
+
+
 def parse_causes(reply: str, clean: dict[str, str]) -> list[Cause]:
     marks = [*CAUSE.finditer(reply)]
     causes = []
@@ -113,7 +144,7 @@ def parse_causes(reply: str, clean: dict[str, str]) -> list[Cause]:
         errors += [f"{path} was not given" for path in skipped]
         why = text.split("```")[0].strip().rpartition("\n")[0].strip()
         causes.append(Cause(hidden=m[1] == "hidden", why=why, edits=edits, errors=errors,
-                            patch="" if errors else difference(clean, new)))
+                            patch="" if errors else difference(clean, with_headers(clean, new))))
     return causes
 
 
@@ -204,17 +235,18 @@ def check(args: argparse.Namespace) -> None:
             if cause.errors:
                 return
             task, log = logs / f"task_{k}", logs / f"cause_{k}"
-            write_task(unit, name, meta, difference(today, patched(clean, cause.patch)), "", task)
+            write_task(unit, name, meta, difference(today, with_causes(clean, [cause])[0]), "", task)
             v = score(task, "", log, slots)
             cause.counts, cause.seen = v.F == 1 and not v.solved, counted(log)
 
         def finish() -> str:
-            good = [c for c in answer.causes if c.counts]
+            good: list[Cause] = []
+            for cause in sorted((c for c in answer.causes if c.counts), key=lambda c: not c.hidden):
+                if not with_causes(clean, [*good, cause])[1]:  # two causes can touch the same lines
+                    good.append(cause)
             if len(good) < MIN_CAUSES or not any(c.hidden for c in good):
                 return "dropped, too few causes count"
-            start, errors, _ = apply_edits(clean, [e for c in good for e in c.edits])
-            if errors:
-                return f"dropped, two causes touch the same lines: {'; '.join(errors)}"
+            start, _ = with_causes(clean, good)
             task, reference = logs / "task", difference(start, clean)
             write_task(unit, name, meta | {"causes": [c.model_dump(include={"hidden", "why", "seen"}) for c in good],
                                            "written_by": answer.model}, difference(today, start), reference, task)
@@ -226,7 +258,11 @@ def check(args: argparse.Namespace) -> None:
                 lambda k: score(task, reference, logs / f"reference_{k}", slots).solved, range(REPEATS))),
                 passes_without=False, caught=0, planted=0, missed=[])
             if v.passes == REPEATS:
-                notice(v, task, planted(meta, reference, name, start, around=1), logs, slots, pool)
+                for around in (1, 3, 8):  # a short repair leaves few places for a mistake
+                    mistakes = planted(meta, reference, name, start, around)
+                    if len(mistakes) >= 2 * MIN_PLANTED:
+                        break
+                notice(v, task, mistakes, logs, slots, pool)
             path.with_name(f"verification_{answer.seed}.json").write_text(v.model_dump_json(indent=1))
             kept = v.passes == REPEATS and v.planted >= MIN_PLANTED and v.caught / v.planted >= MIN_CAUGHT
             if kept:

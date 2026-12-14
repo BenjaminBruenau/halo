@@ -2,6 +2,9 @@
 
 Before G1 the values the test traces with reference.hpp become the expected values of every other build (trace.py),
 so the second reference must reproduce them.
+G0: the stub compiles and links with the test, so the test uses only the API that stub.hpp declares. A test that
+    calls anything else could not be solved from the spec and the stub, and its compiler errors would show the
+    checker's repairs a member that neither file has.
 G1: both references build, pass the test and pass R+, and the test runs nearly every line of the reference's
     real-time path (coverage.py).
 G2: the stub fails the test, and the test fails most compiling mutants of the reference (mutate.py).
@@ -47,6 +50,10 @@ class GateConfig(BaseModel):
     min_rt_line_coverage: float
 
 
+class G0(BaseModel):
+    stub: RuntimeVerdict
+
+
 class G1(BaseModel):
     references: dict[str, ScoredVerdict]
     coverage: LineCoverage | None  # of reference.hpp, None when its instrumented build or run failed
@@ -54,7 +61,6 @@ class G1(BaseModel):
 
 
 class G2(BaseModel):
-    stub: RuntimeVerdict
     mutants: int
     compiled: int
     killed: int
@@ -80,24 +86,29 @@ class G3(BaseModel):
 
 
 class GateResult(BaseModel):
+    g0: G0 | None = None
     g1: G1 | None = None
     g2: G2 | None = None
     g3: G3 | None = None
-    rejected: str | None = None  # "G1 ...", "G2 ...", "G3 ...", or None when accepted
+    rejected: str | None = None  # "G0 ...", "G1 ...", "G2 ...", "G3 ...", or None when accepted
 
 
 def run_gates(kernel_dir: Path, config: GateConfig, malloc_guard: Path, jobs: int) -> GateResult:
-    """G1 and G2 on a candidate directory (spec.md, reference.hpp, reference_2.hpp, stub.hpp, test.cpp). Stops at the
-    first gate that fails. G3 (gate_variants) follows when both pass, because the variants are written from the
+    """G0, G1 and G2 on a candidate directory (spec.md, reference.hpp, reference_2.hpp, stub.hpp, test.cpp). Stops at
+    the first gate that fails. G3 (gate_variants) follows when both pass, because the variants are written from the
     reference that passed them. Writes kernel_dir/expected_trace.hpp from reference.hpp (empty when it does
     not build or run) and the mutants to kernel_dir/mutants/."""
     traced = record_trace(kernel_dir, kernel_dir / "reference.hpp", malloc_guard) or []
     write_expected_trace(kernel_dir, traced)
     with ThreadPoolExecutor(jobs) as pool:
+        stub = pool.submit(score_runtime, kernel_dir, kernel_dir / "stub.hpp", malloc_guard, None)
         refs = dict(zip(REFERENCES, pool.map(lambda name: score_kernel(kernel_dir, kernel_dir / name, malloc_guard),
                                              REFERENCES), strict=True))
         coverage = rt_line_coverage(kernel_dir, kernel_dir / "reference.hpp", malloc_guard)
-        result = GateResult(g1=G1(references=refs, coverage=coverage, traced=len(traced)))
+        result = GateResult(g0=G0(stub=stub.result()), g1=G1(references=refs, coverage=coverage, traced=len(traced)))
+        if result.g0.stub.build != 1:
+            result.rejected = "G0 the stub does not compile and link with the test"
+            return result
         failed = [name for name, v in refs.items() if not is_clean(v)]
         if failed:
             result.rejected = "G1 " + ", ".join(f"{n} build={refs[n].build} F={refs[n].F} R={refs[n].R} "
@@ -117,12 +128,11 @@ def run_gates(kernel_dir: Path, config: GateConfig, malloc_guard: Path, jobs: in
             path = mutant_dir / f"m{i:02d}.hpp"
             path.write_text(f"// mutant: {description}\n{text}")
             paths.append(path)
-        stub, *scored = pool.map(lambda p: score_runtime(kernel_dir, p, malloc_guard, None),
-                                 [kernel_dir / "stub.hpp", *paths])
+        scored = pool.map(lambda p: score_runtime(kernel_dir, p, malloc_guard, None), paths)
         compiled = [(d, v) for (d, _), v in zip(mutants, scored, strict=True) if v.build == 1]
-        result.g2 = G2(stub=stub, mutants=len(mutants), compiled=len(compiled),
-                       killed=sum(v.F == 0 for _, v in compiled), survivors=[d for d, v in compiled if v.F == 1])
-        if stub.F != 0:
+        result.g2 = G2(mutants=len(mutants), compiled=len(compiled), killed=sum(v.F == 0 for _, v in compiled),
+                       survivors=[d for d, v in compiled if v.F == 1])
+        if result.g0.stub.F != 0:
             result.rejected = "G2 the stub passes the test"
             return result
         if result.g2.compiled < config.min_compiling_mutants or result.g2.kill_rate < config.min_kill_rate:

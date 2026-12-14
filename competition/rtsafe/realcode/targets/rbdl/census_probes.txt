@@ -1,0 +1,7 @@
+inverse_dynamics rbdl_probe inverse_dynamics 200
+forward_dynamics rbdl_probe forward_dynamics 200
+mass_matrix rbdl_probe mass_matrix 200
+point_kinematics rbdl_probe point_kinematics 200
+unit_torques rbdl_probe unit_torques 200
+momentum rbdl_probe momentum 200
+contact rbdl_probe contact 200

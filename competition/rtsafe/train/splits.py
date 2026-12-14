@@ -108,7 +108,7 @@ def assign(cluster_of: dict[str, str], source_of: dict[str, str], fractions: dic
         for c in order:
             split: Split = next((s for s in ("test", "dev") if have[s] < want[s]), "train")
             have[split] += len(groups[c])
-            out.update({k: split for k in groups[c]})
+            out.update(dict.fromkeys(groups[c], split))
     return out
 
 

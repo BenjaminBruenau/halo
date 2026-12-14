@@ -1,0 +1,71 @@
+# Gemma 4 31B, offline GRPO with attention and MLP LoRA on full bf16 weights, on whole agent sessions of its own
+# (train/session_groups.py --thinking: one group per task, graded rewards). A session of 40,000 tokens needs a 180 GB
+# card, so it runs through train/modal_sft.py --method grpo/offline. Model, template and LoRA follow
+# sft-gemma4-31b-rtsafe-lora.yaml, the loss follows offline-grpo-gemma4-e4b-rtsafe-lora.yaml.
+# `dataset` is a list, which the command line cannot override: point it at the rows file in a copy of this config.
+
+# --- Model ---
+model_name_or_path: google/gemma-4-31B-it
+attn_implementation: sdpa   # global_head_dim=512: Halo forces mem-efficient SDPA, sliding layers run FlexAttention
+
+# --- Dataset ---
+dataset:
+- grpo-train.jsonl
+tools_field: tools
+chat_template: jinja-templates/gemma4/gemma4-chat.jinja
+force_chat_template: true
+
+# --- Offline GRPO ---
+loss_type: dapo
+advantage_method: quantile_norm   # the graded rewards are ordinal steps, so ranks fit better than z-scores
+drop_degenerate_groups: true
+initial_min_log_prob: -0.5        # schedules to the default floor of -3.0
+use_chunked_grpo_logprobs: true   # a 262k vocabulary over a whole session is about 40 GB of fp32 logits
+kl_beta: 0.05                     # against the starting weights, which a step scores with the adapters switched off
+
+# --- Sequence lengths ---
+max_prompt_length: 10240
+max_completion_length: 36864
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 5.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 4
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-gemma4-31b-rtsafe-lora
+eval_strategy: "no"
+save_strategy: epoch        # the training loop saves nothing at its end, so each epoch writes the adapter
+save_only_model: true
+save_total_limit: 2
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+generate_eval_examples: false
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true

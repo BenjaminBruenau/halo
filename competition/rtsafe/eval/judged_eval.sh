@@ -17,7 +17,7 @@
 # our hooks, colcon, Sophus, ROS 2 Jazzy and the ROS libraries of the tasks), which takes about three minutes. If ROS's
 # package server does not answer, the script says so and leaves the ROS tasks out. summary.json has a line per
 # repository, so two models are compared on the same parts. Model-written code runs in bwrap sandboxes, which need
-# SYS_ADMIN and NET_ADMIN on the container.
+# SYS_ADMIN and NET_ADMIN on the container. SESSIONS sets how many agent sessions run at once (default 16).
 set -euo pipefail
 MODEL=$1
 SEED=$2
@@ -31,11 +31,17 @@ LIMIT=$(cat /sys/fs/cgroup/memory.max)
 [[ $LIMIT == max ]] || GB_FREE=$(( LIMIT >> 30 < GB_FREE ? LIMIT >> 30 : GB_FREE ))
 at_most() { echo $(( $1 < $2 ? ($1 > 0 ? $1 : 1) : $2 )); }
 # One answer rebuilds up to four of Sophus's tests at once, and the largest take 4.5 GB each to compile.
-BUILDS=$(at_most $(( GB_FREE / 18 )) $(( ($(nproc) + 1) / 2 )))
+# A run needs about 280 such builds, so this number decides how long it takes. BUILDS in the environment sets it by hand:
+# most builds stay under 10 GB.
+BUILDS=${BUILDS:-$(at_most $(( GB_FREE / 18 )) $(( ($(nproc) + 1) / 2 )))}
 # The preparation builds up to four ROS packages at once, with this many compilers each.
 CMAKE_BUILD_PARALLEL_LEVEL=$(at_most $(( GB_FREE / 6 )) "$(nproc)")
 export CMAKE_BUILD_PARALLEL_LEVEL
 
+# The single answers need only the server, which is idle while the libraries are prepared.
+python -m competition.rtsafe.eval.repo_files_ask --tasks "$DATA/real/tasks.jsonl" --model "$MODEL" --format edits \
+  --conditions C0 --seeds "$SEED" --workers 32 --out "$OUT/real" > "$OUT/real/ask.log" 2>&1 &
+ASK=$!
 pip install --quiet --no-cache-dir libclang==18.1.1
 bash "$REALCODE/prepare_workspaces.sh" sophus > "$OUT/prepare_sophus.log" 2>&1
 TASKS=''  # a pattern of task ids, all of them
@@ -44,13 +50,12 @@ if ! timeout 1200 bash "$REALCODE/prepare_workspaces.sh" ros > "$OUT/prepare_ros
   echo "ROS could not be installed (see $OUT/prepare_ros.log): the results hold Sophus and the kernels only" >&2
 fi
 python -m competition.rtsafe.realcode.agent --benchmark "$DATA/agent" --model "$MODEL" --seeds "$SEED" --check tests \
-  --tools fixed --thinking --match "$TASKS" --workers 16 --jobs "$BUILDS" --out "$OUT/agent"
-# Asking goes on while the kernels are scored. Both keep the server busy at once.
-python -m competition.rtsafe.eval.repo_files_ask --tasks "$DATA/real/tasks.jsonl" --model "$MODEL" --format edits \
-  --conditions C0 --seeds "$SEED" --workers 32 --out "$OUT/real" > "$OUT/real/ask.log" 2>&1 &
-ASK=$!
+  --tools fixed --thinking --match "$TASKS" --workers "${SESSIONS:-16}" --jobs "$BUILDS" --out "$OUT/agent"
+wait "$ASK"
+# Scoring the single answers is work for the processor, asking for the kernels mostly for the server, so they run at once.
+python -m competition.rtsafe.eval.repo_files_score --benchmark "$DATA/real" --scorer "$REALCODE/evaluate_in_image.sh" \
+  --match "$TASKS" --jobs "$BUILDS" --out "$OUT/real" > "$OUT/real/score.log" 2>&1 &
+SCORE=$!
 python -m competition.rtsafe.eval.kernel_eval --model "$MODEL" --seed "$SEED" --tasks "$DATA/kernels" \
   --malloc-guard /opt/malloc_guard --out "$OUT/kernels"
-wait "$ASK"
-python -m competition.rtsafe.eval.repo_files_score --benchmark "$DATA/real" --scorer "$REALCODE/evaluate_in_image.sh" \
-  --match "$TASKS" --jobs "$BUILDS" --out "$OUT/real"
+wait "$SCORE"

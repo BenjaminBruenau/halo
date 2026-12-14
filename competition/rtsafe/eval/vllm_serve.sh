@@ -18,8 +18,9 @@ for adapter in ${ADAPTERS:-}; do
   MOUNTS+=(-v "${adapter#*=}:${adapter#*=}:ro")
 done
 if [ -n "${ADAPTERS:-}" ]; then
+  RANK=$(for adapter in $ADAPTERS; do sed -n 's/^ *"r": \([0-9]*\),*$/\1/p' "${adapter#*=}/adapter_config.json"; done | sort -n | tail -1)
   # shellcheck disable=SC2206  # one word per adapter
-  ADAPTER_ARGS=(--enable-lora --max-lora-rank 64 --lora-modules $ADAPTERS)
+  ADAPTER_ARGS=(--enable-lora --max-lora-rank "${RANK:?an adapter names no rank}" --lora-modules $ADAPTERS)
 fi
 trap 'docker stop "$SERVER" > /dev/null 2>&1; if [ -n "${SERVER_LOG:-}" ]; then docker logs "$SERVER" > "$SERVER_LOG" 2>&1; fi; docker rm "$SERVER" > /dev/null 2>&1' EXIT
 docker run -d --name "$SERVER" --gpus "$DEVICES" --ipc=host --network host \

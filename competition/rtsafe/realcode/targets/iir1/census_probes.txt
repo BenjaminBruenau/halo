@@ -1,0 +1,7 @@
+butterworth_low iir1_probe butterworth_low 200
+butterworth_band iir1_probe butterworth_band 200
+butterworth_shelf iir1_probe butterworth_shelf 200
+chebyshev1_high iir1_probe chebyshev1_high 200
+chebyshev1_stop iir1_probe chebyshev1_stop 200
+chebyshev2_low iir1_probe chebyshev2_low 200
+rbj_peak iir1_probe rbj_peak 200

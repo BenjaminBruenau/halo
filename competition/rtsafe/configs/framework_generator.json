@@ -1,5 +1,5 @@
 {
-  "prompt_version": "framework-v7",
+  "prompt_version": "framework-v8",
   "models": {
     "deepseek": {"env": "DSV4_1_MODEL_NAME", "checker": "kimi", "extra_body": {}, "repair_rounds": 6,
                  "sampling": {"temperature": 1.0, "top_p": 0.95}},

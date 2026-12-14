@@ -1,0 +1,4 @@
+bounds qpmad_probe bounds 200
+velocity qpmad_probe velocity 200
+equality qpmad_probe equality 200
+velocity_sized qpmad_probe velocity_sized 200

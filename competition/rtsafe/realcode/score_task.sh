@@ -10,7 +10,8 @@
 # stands for the probes' config folder, as in census_probes.txt. Without probes R and R+ stay 0), guard (optional:
 # "allocations" for a loop that locks or prints outside the task's code too, then R+ is null and R decides).
 # BUILD_NAMED_TESTS=1: of the packages with tests in task.json, build only the libraries and those tests' programs. A
-# header-only library with a hundred test programs otherwise compiles them all for every patch, to run a handful.
+# header-only library with a hundred test programs otherwise compiles them all for every patch, to run a handful. With
+# "libraries": false in task.json only those programs and what they link, for a package with hundreds of libraries.
 # Four compilers at once and no load limit, so many patches can be scored side by side.
 # No -u: the ROS setup scripts read unset variables.
 set -o pipefail
@@ -23,20 +24,21 @@ ID=$(field 't["id"]')
 REPO=/ws/src/$(field 't["repo"]')
 BASE=$(field 't.get("base_patch", "")')
 read -r -a REBUILD <<< "$(field '" ".join(t["rebuild"])')"
+LIBRARIES=$(field 't.get("libraries", True)')
 # The build outputs of a CMake package in its build folder $1 that the tests matching the regex $2 need.
 named_targets() {
-  python3 - "$1" "$2" <<'EOF'
+  python3 - "$1" "$2" "$LIBRARIES" <<'EOF'
 import os, re, subprocess, sys
 from pathlib import Path
 
-build, regex = sys.argv[1:]
+build, regex, libraries = sys.argv[1:]
 # From CMake's test files, because ctest names no program that is not built yet.
 programs = {os.path.relpath(f.parent / program, build) for f in Path(build).rglob("CTestTestfile.cmake")
             for name, program in re.findall(r'^add_test\((?:\[=*\[)?(.+?)(?:\]=*\])? "([^"]+)"', f.read_text(), re.M)
             if re.search(regex, name)}
 targets = subprocess.run(["ninja", "-t", "targets", "all"], cwd=build, capture_output=True, text=True, check=True).stdout
 linked = [line.rsplit(": ", 1) for line in targets.splitlines() if "_LINKER__" in line]
-print(*[out for out, rule in linked if "_LIBRARY_LINKER__" in rule or out in programs])
+print(*[out for out, rule in linked if (libraries == "True" and "_LIBRARY_LINKER__" in rule) or out in programs])
 EOF
 }
 cd /ws
@@ -48,10 +50,18 @@ if [[ $applied == 1 && "$PATCH" != none ]]; then
   git -C "$REPO" apply --whitespace=nowarn "$PATCH" >> "$LOG/apply.log" 2>&1 || applied=0
 fi
 if [[ $applied == 1 && -f "$TASK/tests.diff" ]]; then
-  git -C "$REPO" apply --whitespace=nowarn "$TASK/tests.diff" >> "$LOG/apply.log" 2>&1 || applied=0
+  git -C "$REPO" apply --whitespace=nowarn "$TASK/tests.diff" >> "$LOG/apply.log" 2>&1 || {
+    # The patch and the tests change the same lines, of a CMakeLists.txt for example. The tests' version of that file
+    # counts, so the patch's changes to the files of tests.diff go.
+    mapfile -t files < <(git apply --numstat "$TASK/tests.diff" | cut -f3)
+    { git -C "$REPO" apply -R --whitespace=nowarn "${files[@]/#/--include=}" "$PATCH" \
+      && git -C "$REPO" apply --whitespace=nowarn "$TASK/tests.diff"; } >> "$LOG/apply.log" 2>&1 || applied=0
+  }
 fi
 if [[ $applied == 1 && "${BUILD_NAMED_TESTS:-0}" == 1 ]]; then
   while read -r package regex; do
+    # A patch that changes a CMakeLists.txt can add test programs.
+    ninja -C "build/$package" build.ninja >> "$LOG/build.log" 2>&1 || build=0
     read -r -a targets <<< "$(named_targets "/ws/build/$package" "$regex")"
     { ninja -C "build/$package" -j 4 "${targets[@]}" && cmake --install "build/$package"; } >> "$LOG/build.log" 2>&1 || build=0
   done < <(field '"\n".join(f"{p} {r}" for p, r in t["tests"])')
@@ -63,6 +73,8 @@ fi
 if [[ $build == 1 ]]; then
   source /ws/install/setup.bash
   F=1
+  # A wrong answer can loop and take memory without end. Tests and probes fail at 32 GB each and the machine lives on.
+  ulimit -v $((32 * 1024 * 1024))
   while read -r package regex; do
     # A test without its own time limit gets 300 seconds, so an answer that loops forever fails instead of hanging.
     # colcon itself can hang after such a test, hence the outer limit. A cut-off run leaves no results, which
@@ -98,7 +110,9 @@ if [[ $build == 1 && $PROBES != 0 ]]; then
     timeout -k 10 120 "$bin/${probe[0]}" "${probe[@]:1}" >> "$LOG/probes.log" 2>&1 \
       || echo "[rtsafe] probe exit $? ${probe[*]}" >> "$LOG/probes.log"
   done < <(field '"\n".join(" ".join(p) for p in t["probes"])')
-  probes="[$(sed -n 's/^\[rtswe-json\] //p' "$LOG/probes.log" | paste -sd, -)]"
+  # A library that logs from a thread of its own may write on the same line, so only the JSON behind the mark is read.
+  probes=$(python3 -c 'import json, re, sys; log = open(sys.argv[1], errors="replace").read()
+print(json.dumps([json.JSONDecoder().raw_decode(log, m.end())[0] for m in re.finditer(r"\[rtswe-json\] ", log)]))' "$LOG/probes.log")
   read -r works R Rplus < <(python3 -c 'import json, sys; ps = json.loads(sys.argv[1]); n = int(sys.argv[2])
 works = len(ps) == n and all(p["failed_cycles"] == 0 for p in ps)
 r = works and all(p["allocating_cycles"] == 0 for p in ps)

@@ -13,7 +13,8 @@ the repository and runs the tests that are in it, so nobody tells the model abou
 It runs on a host with Docker in a Python environment with the openai package, where every check starts a container of
 the task's image, or inside Halo's image after scripts/prepare_workspaces.sh. endpoint.py names the options for a paid
 endpoint. A local vLLM server needs --enable-auto-tool-choice and Gemma 4's
-tool-call parser. Sessions that exist in --out are skipped, and <out>/summary.json counts all of them by label.
+tool-call parser. Sessions that exist in --out are skipped, one that broke off goes on where it stopped
+(session_journal.py), and <out>/summary.json counts all of them by label.
 
 --tools drawn gives every session its own tool and argument names, so sessions used for training do not teach one
 harness. --tools per-task draws them once for all seeds of a task, for sessions that are compared with each other
@@ -30,12 +31,13 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
 from openai import BadRequestError
+from openai.types.chat import ChatCompletion
 from pydantic import BaseModel
 
 from competition.rtsafe.datagen.budget import BudgetExhausted, cached_tokens
@@ -43,6 +45,7 @@ from competition.rtsafe.eval.endpoint import Endpoint, add_endpoint_options, end
 from competition.rtsafe.eval.repo_files_eval import RepoVerdict
 from competition.rtsafe.eval.repo_files_score import Outcome, summarize
 from competition.rtsafe.realcode.agent_tools import FIXED_TOOLS, MAX_MATCHES, MAX_VIEW_LINES, Job, Toolbox, draw_tools
+from competition.rtsafe.realcode.session_journal import Journal
 from competition.rtsafe.realcode.task_score import (
     IN_IMAGE,
     WORKSPACES,
@@ -57,6 +60,8 @@ SEARCH_SECONDS = 30
 MAX_VIEW_CHARS = 14_000
 MAX_RESULT_CHARS = 16_000  # longer results lose their middle
 MAX_REMINDERS = 2
+SECOND_LOOKS = 2  # so many clean checks of a coached session end in the coach's words
+EARLY_WORDS = 3  # the result of this reply ends in the words of --early
 REMINDER = "Your reply had no tool call. Go on with the tools. {end}"
 SYSTEM = """{role} The repository is {repo} (C++). Solve the user's task by changing its code with the tools. {check}
 builds the repository, runs its tests and measures the code that runs in real-time loops: it counts heap allocations,
@@ -72,6 +77,8 @@ ROLES = (
     "You help a team with a C++ library.",
     "You maintain a C++ code base.",
 )
+
+TESTS_PASS = "The build works and all tests pass."
 
 Ending = Literal["finished", "steps", "cut", "context", "budget"]
 
@@ -90,6 +97,10 @@ class Session(BaseModel):
     cached_tokens: int
     completion_tokens: int
     verdict: RepoVerdict | None  # None for a session that changed nothing
+
+
+def indent(line: str) -> str:
+    return line[:len(line) - len(line.lstrip())]
 
 
 def clipped(text: str) -> str:
@@ -165,6 +176,26 @@ class Workspace:
         path.write_text(text.replace(old, new))
         return f"changed {name}"
 
+    def in_place(self, name: str, old: str, new: str) -> tuple[str, str]:
+        """old and new as they have to be when old stands in the file once, but every line of it starts with the same
+        white space too much or too little. Unchanged if that is not so."""
+        path, body = self.inside(name), old.strip("\n")
+        wanted = body.splitlines()
+        lines = path.read_text().splitlines() if path and path.is_file() else []
+        starts = [i for i in range(len(lines) - len(wanted) + 1)
+                  if wanted and [x.strip() for x in lines[i:i + len(wanted)]] == [x.strip() for x in wanted]]
+        if len(starts) != 1:
+            return old, new
+        pairs = [(indent(mine), indent(line)) for line, mine in zip(lines[starts[0]:], wanted, strict=False) if line.strip()]
+        longer = {mine.removesuffix(line) for mine, line in pairs if mine.endswith(line)}
+        shorter = {line.removesuffix(mine) for mine, line in pairs if line.endswith(mine)}
+        text = old.replace(body, "\n".join(lines[starts[0]:starts[0] + len(wanted)]))
+        if len(longer) == 1 and all(mine.endswith(line) for mine, line in pairs):
+            return text, re.sub(f"(?m)^{longer.pop()}", "", new)
+        if len(shorter) == 1 and all(line.endswith(mine) for mine, line in pairs):
+            return text, re.sub(r"(?m)^(?=[^\n])", shorter.pop(), new)
+        return old, new
+
 
 class Solve:
     """The assignment to solve a task. An assignment says what the agent is told and what its check does."""
@@ -229,7 +260,7 @@ class SolveWithTests(Solve):
         self.checks += bool(patch)
         log = self.logs / f"tests_{self.checks}"
         shutil.rmtree(log, ignore_errors=True)
-        return self.run_tests(patch, log) or "The build works and all tests pass."
+        return self.run_tests(patch, log) or TESTS_PASS
 
     def run_tests(self, patch: str, log: Path) -> str:
         """What the build or the tests say is wrong, empty if both are fine."""
@@ -237,7 +268,8 @@ class SolveWithTests(Solve):
         return broken(score(task, patch, log, self.slots), log)
 
 
-def act(job: Job, args: dict[str, str | int], names: Toolbox, files: Workspace, assignment: Solve) -> str:
+def act(job: Job, args: dict[str, str | int], names: Toolbox, files: Workspace, assignment: Solve,
+        journal: Journal) -> str:
     if job == "search":
         return files.search(str(args[names.pattern]), str(args.get(names.path) or "."))
     if job == "view":
@@ -246,26 +278,43 @@ def act(job: Job, args: dict[str, str | int], names: Toolbox, files: Workspace, 
     if job == "edit":
         old, new = (str(args[k]) for k in names.old_new)
         return files.edit(str(args[names.path]), old, new)
-    return assignment.check(files.patch())
+    result, assignment.checks = journal.once(lambda: [assignment.check(files.patch()), assignment.checks])
+    return result
+
+
+def in_place(arguments: str, names: Toolbox, files: Workspace) -> str:
+    """The arguments of an edit with the white space of the file, see Workspace.in_place."""
+    try:
+        args = json.loads(arguments)
+        keys = names.old_new
+        fixed = files.in_place(args[names.path], *(args[k] for k in keys))
+    except (AttributeError, KeyError, TypeError, ValueError):  # the edit itself reports what is wrong with them
+        return arguments
+    return json.dumps(args | dict(zip(keys, fixed, strict=True)))
 
 
 def run_session(assignment: Solve, model: Endpoint, seed: int, names: Toolbox, role: str, talk: bool, advice: str,
-                max_steps: int, max_tokens: int) -> Session:
+                coach: str, early: str, max_steps: int, max_tokens: int, journal_file: Path) -> Session:
     end = "" if names.finish else "When the work is done and the check is clean, reply without a tool call."
     system = assignment.system.format(role=role, repo=assignment.meta["repo"], check=names.check, end=end,
                                       talk=TALK if talk else "").replace("  ", " ")
     tools = names.declarations(assignment.measures)
     messages: list[dict] = [{"role": "system", "content": f"{system.strip()}\n\n{advice}".strip()},
                             {"role": "user", "content": assignment.prompt()}]
+    journal = Journal(journal_file, [messages.copy(), tools])
     ending: Ending = "steps"
-    reminders = 0
+    reminders = looks = 0
     tokens = [0, 0, 0]  # prompt, cached part of it, completion
+
+    def reply(step: int) -> dict:
+        return model.respond(messages, seed, f"agent/{assignment.name}/{step}", max_tokens, tools).model_dump(mode="json")
+
     with tempfile.TemporaryDirectory(prefix="rtsafe-agent-") as tmp:
         assignment.fill(Path(tmp))
         files = Workspace(Path(tmp))
         for step in range(max_steps):
             try:
-                response = model.respond(messages, seed, f"agent/{assignment.name}/{step}", max_tokens, tools)
+                response = ChatCompletion.model_validate(journal.once(partial(reply, step)))
             except BudgetExhausted:
                 ending = "budget"
                 break
@@ -284,13 +333,22 @@ def run_session(assignment: Solve, model: Endpoint, seed: int, names: Toolbox, r
                 ending = "cut"
                 break
             calls = choice.message.tool_calls or []
-            for call in calls:
+            for k, call in enumerate(calls):
                 job = names.jobs.get(call.function.name)
+                if coach and job == "edit":
+                    call.function.arguments = in_place(call.function.arguments, names, files)
+                    messages[-1 - k]["tool_calls"][k]["function"]["arguments"] = call.function.arguments
                 try:
                     result = "Done." if job == "finish" else f"error: there is no tool {call.function.name}" \
-                        if job is None else act(job, json.loads(call.function.arguments), names, files, assignment)
+                        if job is None else act(job, json.loads(call.function.arguments), names, files, assignment,
+                                                   journal)
                 except (KeyError, ValueError) as e:  # arguments a model left out or wrote wrongly
                     result = f"error: wrong arguments: {e!r}"
+                if coach and result == TESTS_PASS and files.patch() and looks < SECOND_LOOKS:
+                    looks += 1
+                    result += f"\n\n{coach}"
+                elif early and step + 1 == EARLY_WORDS and k + 1 == len(calls):
+                    result += f"\n\n{early}"
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": clipped(result)})
             if any(names.jobs.get(c.function.name) == "finish" for c in calls):
                 ending = "finished"
@@ -306,7 +364,7 @@ def run_session(assignment: Solve, model: Endpoint, seed: int, names: Toolbox, r
         patch = assignment.whole(files.patch())
         return Session(task=assignment.name, model=model.model, seed=seed, tools=json.dumps(tools),
                        jobs=names.jobs, messages=messages, ending=ending, patch=patch, checks=assignment.checks,
-                       verdict=assignment.verdict(patch)[0] if patch else None,
+                       verdict=assignment.verdict(patch)[0] if patch and ending != "budget" else None,
                        prompt_tokens=tokens[0], cached_tokens=tokens[1], completion_tokens=tokens[2])
 
 
@@ -323,20 +381,33 @@ def add_session_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--talk", action="store_true",
                         help="ask for a sentence before each tool call, for sessions that become training rows. Not for "
                              "Gemma 4: its template puts such text behind the call")
-    parser.add_argument("--advice", type=Path, help="a file with advice that the instructions end with, for sessions "
-                                                    "that become training rows without it (train/session_rows.py)")
+    parser.add_argument("--advice", type=Path, help="a file with advice that the instructions end with, or a folder with "
+                                                    "one <task>.txt per task, for sessions that become training rows "
+                                                    "without it (train/session_rows.py)")
+    parser.add_argument("--coach", type=Path, help="a file with words that the first clean checks of a session end in, "
+                                                   "when an agent tends to stop. Edits whose lines all start with the "
+                                                   "same white space too much or too little are put right, in the "
+                                                   "history too. For sessions that become training rows without these "
+                                                   "words (train/session_rows.py)")
+    parser.add_argument("--early", type=Path, help=f"a file with words that the result of reply {EARLY_WORDS} ends in, when "
+                                                   "an agent tends to forget the advice it started with. For sessions "
+                                                   "that become training rows without them (train/session_rows.py)")
     parser.add_argument("--max-steps", type=int, default=40, help="replies per session")
     parser.add_argument("--max-tokens", type=int, default=16384, help="new tokens per reply")
     parser.add_argument("--workers", type=int, default=8, help="sessions at once")
     parser.add_argument("--jobs", type=int, default=6, help="builds at once")
 
 
+def advice_for(path: Path | None, task: str) -> str:
+    """The advice of --advice for this task."""
+    return (path / f"{task}.txt" if path.is_dir() else path).read_text().strip() if path else ""
+
+
 def run_sessions(args: argparse.Namespace, model: Endpoint,
                  assignments: dict[str, Callable[[Path, threading.Semaphore], Solve]]) -> None:
     """One session per task and seed that has none in --out yet. assignments makes a task's assignment from the folder
-    for its logs and the limit on builds at a time."""
+    for its logs and the limit on builds at a time. A session that breaks off does not stop the others."""
     slots = threading.Semaphore(args.jobs)
-    advice = args.advice.read_text().strip() if args.advice else ""
     named = set(args.tasks_file.read_text().split()) if args.tasks_file else set(assignments)
     todo = [(task, int(s)) for s in args.seeds.split(",") for task in assignments
             if task in named and re.search(args.match, task) and not (args.out / task / f"session_{s}.json").exists()]
@@ -351,15 +422,28 @@ def run_sessions(args: argparse.Namespace, model: Endpoint,
         names = FIXED_TOOLS if args.tools == "fixed" else draw_tools(rng)
         roles = args.role or ROLES
         role = roles[0] if args.tools == "fixed" else rng.choice(roles)
-        s = run_session(assignments[task](logs, slots), model, seed, names, role, args.talk, advice,
-                        args.max_steps, args.max_tokens)
+        journal = out / f"session_{seed}.journal.jsonl"
+        s = run_session(assignments[task](logs, slots), model, seed, names, role, args.talk,
+                        advice_for(args.advice, task), advice_for(args.coach, task), advice_for(args.early, task),
+                        args.max_steps, args.max_tokens, journal)
+        if s.ending == "budget":  # not a result: with more money the same command goes on
+            print(f"{task} seed {seed}: the budget is used up, its replies are in {journal}", flush=True)
+            return
         (out / f"session_{seed}.json").write_text(s.model_dump_json(indent=1))
+        journal.unlink()
         print(f"{s.task} seed {seed}: {'solved' if s.verdict and s.verdict.solved else 'not solved'}, {s.ending}, "
               f"{sum(m['role'] == 'assistant' for m in s.messages)} replies, {s.checks} checks, {s.prompt_tokens} prompt "
               f"tokens ({s.cached_tokens} cached), {s.completion_tokens} new", flush=True)
 
+    errors = []
     with ThreadPoolExecutor(args.workers) as pool:
-        list(pool.map(one, todo))
+        jobs = {pool.submit(one, job): job for job in todo}
+        for done in as_completed(jobs):
+            if error := done.exception():
+                errors.append(error)
+                print(f"{jobs[done][0]} seed {jobs[done][1]}: broke off, {error!r}", flush=True)
+    if errors:
+        raise ExceptionGroup("these sessions broke off, the same command goes on with them", errors)
 
 
 def main() -> None:

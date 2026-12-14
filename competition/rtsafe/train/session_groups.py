@@ -11,14 +11,21 @@ no signal and is left out.
 With --thinking, a session in which the harness had to remind the model to go on is left out: Gemma's chat template drops
 the reasoning of all turns before a user message, so the rendered session would not hold what the model wrote.
 
+With --tasks, sessions that pass the tests but still allocate are told apart by the share of the task's measured causes
+that they repaired (the tasks of realcode/hidden_causes.py say what each cause alone allocates). With --solved-once, only
+groups with a solved session stay. In the others the best session is one that stopped too early, and training would
+strengthen just that.
+
 A session that solves its task with new static storage gets the reward of a failed one: memory in static arrays never
 shows up as an allocation, so it is a way around the check and not a way to write the code. Long tool results lose their
 middle as in session_rows.py. They carry no loss, but every token of them costs a forward pass.
 """
 
 import argparse
+import json
 import re
 from collections import Counter, defaultdict
+from itertools import combinations
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -30,6 +37,28 @@ from competition.rtsafe.train.session_rows import own_reasoning, shortened
 
 NEW_STATIC = re.compile(r"^\+(?!\+\+).*\b(static|thread_local)\b(?!\s*(constexpr|const|inline|_cast|_assert|void|bool)\b)"
                         r"[^(]*[;={\[]", re.M)
+UNSAFE, UNSAFE_STEP = 0.5, 0.25  # a session that passes the tests and allocates, and what its repaired causes add
+ALLOCATIONS = re.compile(r"`([^`]+)`: (\d+) heap allocations")
+
+
+class Cause(BaseModel):
+    """One cause in a task of realcode/hidden_causes.py: what each loop allocates if only this one is in the code."""
+
+    seen: list[str]
+
+    def allocations(self, loops: list[str]) -> dict[str, int]:
+        counts = {m[1]: int(m[2]) for line in self.seen if (m := ALLOCATIONS.search(line))}
+        # The text may call a task's only loop by another name than its measurement does.
+        return {loops[0]: sum(counts.values())} if len(loops) == 1 else counts
+
+
+class Loop(BaseModel):
+    probe: str
+    allocs: int
+
+
+class Measurement(BaseModel):
+    probes: list[Loop]
 
 
 class GroupRow(BaseModel):
@@ -49,10 +78,24 @@ def reward(v: RepoVerdict | None, patch: str) -> float:
     if v.F != 1:
         return 0.25
     if v.R != 1:
-        return 0.5
+        return UNSAFE
     if NEW_STATIC.search(patch):
         return 0.25
-    return 1.0 if v.Rplus == 1 else 0.8
+    return 1.0 if v.Rplus in (1, None) else 0.8  # None: the task does not measure what else can block
+
+
+def repaired_share(v: RepoVerdict, task: Path) -> float:
+    """The share of the task's causes that are gone, by the fewest causes that explain all allocations that are left. 0
+    if nothing explains them."""
+    causes = [Cause.model_validate(c) for c in json.loads((task / "task.json").read_text()).get("causes", [])]
+    lines = (Path(v.logs) / "result.json").read_text().strip().splitlines()
+    left = {p.probe: p.allocs for p in Measurement.model_validate_json(lines[-1]).probes}
+    own = [c.allocations(list(left)) for c in causes]
+    for n in range(1, len(own)):
+        for some in combinations(own, n):
+            if all(sum(c.get(loop, 0) for c in some) == count for loop, count in left.items()):
+                return 1 - n / len(own)
+    return 0.0
 
 
 def message(m: dict, max_result: int) -> Message:
@@ -79,6 +122,8 @@ def main() -> None:
     parser.add_argument("--per-group", type=int, default=4)
     parser.add_argument("--max-result-chars", type=int, default=6_000)
     parser.add_argument("--thinking", action="store_true", help="the sessions were held with thinking on")
+    parser.add_argument("--tasks", type=Path, help="the tasks, to grade unsafe sessions by the causes they repaired")
+    parser.add_argument("--solved-once", action="store_true", help="only groups with a solved session")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     groups: dict[str, list[Session]] = defaultdict(list)
@@ -92,15 +137,21 @@ def main() -> None:
                 reminded += 1
                 continue
             groups[s.task].append(s)
-    rows, uniform, statics = [], Counter(), 0
+    rows, uniform, statics, never_solved = [], Counter(), 0, 0
     for task, sessions in sorted(groups.items()):
         if len({(s.tools, s.messages[0]["content"]) for s in sessions}) != 1:
             raise ValueError(f"the sessions of {task} do not share one prompt: hold them with --tools per-task")
         scored = [(reward(s.verdict, s.patch), s) for s in sessions]
+        if args.tasks:
+            scored = [(r + UNSAFE_STEP * repaired_share(s.verdict, args.tasks / task) if r == UNSAFE else r, s)
+                      for r, s in scored]
         statics += sum(bool(NEW_STATIC.search(s.patch)) for s in sessions)
         chosen = ends_first(scored)[: args.per_group]
         if len({r for r, _ in chosen}) < 2:
             uniform[scored[0][0]] += 1
+            continue
+        if args.solved_once and max(r for r, _ in scored) < 1:
+            never_solved += 1
             continue
         prompt = [message(m, args.max_result_chars) for m in sessions[0].messages[:2]]
         if args.thinking:
@@ -117,7 +168,8 @@ def main() -> None:
     print(f"{len(rows)} groups from {len(groups)} tasks, {statics} of {sum(map(len, groups.values()))} sessions add "
           "static storage. Left out, all sessions with one reward: "
           + (", ".join(f"{n} at {r:g}" for r, n in sorted(uniform.items())) or "none")
-          + f". Left out, {reminded} sessions with a reminder from the harness")
+          + f". Left out, {never_solved} groups without a solved session and {reminded} sessions with a reminder from "
+          "the harness")
 
 
 if __name__ == "__main__":
