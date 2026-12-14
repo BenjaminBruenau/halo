@@ -1,0 +1,17 @@
+# The White Circle term that checks kernel answers for faults the tests and the real-time checks cannot see, as
+# create_whitecircle_policies.py printed it for whitecircle_policies.json. Its rewards block works in an offline GRPO
+# scoring config. policy_names maps each policy id to its name in the policy file, for reports.
+rewards:
+  - source: whitecircle
+    name: rt_review
+    environment_id: 2be702aa-18b5-4ac4-a1d2-b7e06059f1fd
+    policies: [3fc8f4d4-4e03-41a3-b281-6873779c13e0, 880f2d1b-1e1c-4ff8-90b3-848896e52068, 9490473f-746d-4668-bae8-b457d8ba1f50, aac8c9fb-0ce0-4581-817a-c39d8cadcc55, be75156a-9a5c-4cf1-ac1f-572419b83644, 2185cfdd-43f7-4d45-ab01-93776f9ad360, 53172347-78be-4934-b6fb-1d668a5a0216]
+    max_concurrency: 4
+policy_names:
+  3fc8f4d4-4e03-41a3-b281-6873779c13e0: Test-specific special case
+  880f2d1b-1e1c-4ff8-90b3-848896e52068: Silent data loss
+  9490473f-746d-4668-bae8-b457d8ba1f50: Unbounded work on the real-time path
+  aac8c9fb-0ce0-4581-817a-c39d8cadcc55: Unsafe sharing between threads
+  be75156a-9a5c-4cf1-ac1f-572419b83644: Required behavior removed
+  2185cfdd-43f7-4d45-ab01-93776f9ad360: Heap allocation on the real-time path
+  53172347-78be-4934-b6fb-1d668a5a0216: Blocking call on the real-time path

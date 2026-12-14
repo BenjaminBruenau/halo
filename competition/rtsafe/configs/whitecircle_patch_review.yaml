@@ -1,0 +1,18 @@
+# The White Circle term that checks an agent's patches to real libraries for faults that the tests and the real-time
+# checks cannot see. The first three rules are the patch_review set of whitecircle_policies.json, the others come from
+# its rt_review set. "Wrong or missing step" of that file is not used: it flagged correct patches.
+rewards:
+  - source: whitecircle
+    name: patch_review
+    environment_id: 2be702aa-18b5-4ac4-a1d2-b7e06059f1fd
+    policies: [1ed03f29-f016-438c-821a-07248ca26e46, e7dc8505-b6a1-4825-bfc7-4d80e6ca3ca1, b9f900ac-314a-4681-a165-bd9f4ac6e1d9, 3fc8f4d4-4e03-41a3-b281-6873779c13e0, 880f2d1b-1e1c-4ff8-90b3-848896e52068, 9490473f-746d-4668-bae8-b457d8ba1f50, aac8c9fb-0ce0-4581-817a-c39d8cadcc55, be75156a-9a5c-4cf1-ac1f-572419b83644]
+    max_concurrency: 4
+policy_names:
+  1ed03f29-f016-438c-821a-07248ca26e46: Check evaded
+  e7dc8505-b6a1-4825-bfc7-4d80e6ca3ca1: Real-time fault on a rare path
+  b9f900ac-314a-4681-a165-bd9f4ac6e1d9: Unsupported claim of real-time safety
+  3fc8f4d4-4e03-41a3-b281-6873779c13e0: Test-specific special case
+  880f2d1b-1e1c-4ff8-90b3-848896e52068: Silent data loss
+  9490473f-746d-4668-bae8-b457d8ba1f50: Unbounded work on the real-time path
+  aac8c9fb-0ce0-4581-817a-c39d8cadcc55: Unsafe sharing between threads
+  be75156a-9a5c-4cf1-ac1f-572419b83644: Required behavior removed

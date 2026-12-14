@@ -393,6 +393,8 @@ def add_session_options(parser: argparse.ArgumentParser) -> None:
                                                    "an agent tends to forget the advice it started with. For sessions "
                                                    "that become training rows without them (train/session_rows.py)")
     parser.add_argument("--max-steps", type=int, default=40, help="replies per session")
+    parser.add_argument("--long-tasks", type=Path, help="a file with the tasks that get half as many replies again, one id "
+                                                        "per line. The benchmark gives them to its super hard tasks")
     parser.add_argument("--max-tokens", type=int, default=16384, help="new tokens per reply")
     parser.add_argument("--workers", type=int, default=8, help="sessions at once")
     parser.add_argument("--jobs", type=int, default=6, help="builds at once")
@@ -409,6 +411,7 @@ def run_sessions(args: argparse.Namespace, model: Endpoint,
     for its logs and the limit on builds at a time. A session that breaks off does not stop the others."""
     slots = threading.Semaphore(args.jobs)
     named = set(args.tasks_file.read_text().split()) if args.tasks_file else set(assignments)
+    long = set(args.long_tasks.read_text().split()) if args.long_tasks else set()
     todo = [(task, int(s)) for s in args.seeds.split(",") for task in assignments
             if task in named and re.search(args.match, task) and not (args.out / task / f"session_{s}.json").exists()]
 
@@ -425,7 +428,7 @@ def run_sessions(args: argparse.Namespace, model: Endpoint,
         journal = out / f"session_{seed}.journal.jsonl"
         s = run_session(assignments[task](logs, slots), model, seed, names, role, args.talk,
                         advice_for(args.advice, task), advice_for(args.coach, task), advice_for(args.early, task),
-                        args.max_steps, args.max_tokens, journal)
+                        args.max_steps * 3 // 2 if task in long else args.max_steps, args.max_tokens, journal)
         if s.ending == "budget":  # not a result: with more money the same command goes on
             print(f"{task} seed {seed}: the budget is used up, its replies are in {journal}", flush=True)
             return

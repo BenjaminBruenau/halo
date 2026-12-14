@@ -54,49 +54,101 @@ We strictly separate repository used for training from the ones used for testing
 | `eval/` | Asks a model, scores it and compares two models |
 | `configs/` | Training configs |
 
-## Run the judged eval
+## Run the eval
 
-The model runs on a vLLM server in Halo's vLLM image. The eval script runs in Halo's trainer image and does no
-inference: it sends each prompt to the server, builds the answer into the hidden test and scores it.
+Our eval is RT-SWE-Bench: 162 tasks for coding agents in ten real C++ libraries. No training row comes from these
+libraries. The model works in the library as an engineer would: it searches, reads, edits, builds and runs the library's own
+tests. It adds features, writes functions, fixes bugs and removes allocations and locks. A task is solved if hidden tests
+pass and the code stays free of allocations, locks, waits and output in the real-time loop. The agent never sees the hidden
+tests or what the guard counted.
 
-The eval has three parts. The first one is the main result:
+`eval/judged_eval.sh` runs a part of it with one command in Halo's trainer image:
 
-| Part | What the model does |
-|---|---|
-| Agent | It works in a real C++ library as an engineer would: it searches, reads, edits, builds and runs the library's own tests. It adds features, writes functions, fixes bugs and removes allocations and locks. Some tasks need changes in several files |
-| Single answers | It gets the files and answers once, on more tasks from the same libraries |
-| Kernels | It answers once on small real-time classes |
+| Part | Tasks | Why |
+|---|---|---|
+| The default | 45 | The hard and super hard tasks of the four libraries that this image can build: Sophus (rotations and poses), `control_toolbox`, `kinematics_interface` and the UR driver's controllers on ROS 2 Jazzy. One run takes less than two hours |
+| `LEVELS=all` | 121 | Also the easy and medium tasks of these libraries. We estimate 90 minutes with 14 sessions at once on a B200, then the last long sessions. We did not time a full run, it can take longer than two hours |
+| Not in this command | 41 | Their libraries need Docker images of their own, see [Run the whole benchmark](#run-the-whole-benchmark) |
 
-A session or an answer counts if the hidden tests pass and the code stays free of allocations, locks, waits and output in
-the real-time loop. The agent never sees the hidden tests or what the guard counted.
+1. Start the model in Halo's vLLM image. The agent thinks and calls tools, so the server needs Gemma 4's parsers and a long
+   window. Our adapter loads beside the untouched model, so one server is enough for both:
 
-The libraries are Sophus (rotations and poses), `control_toolbox`, `kinematics_interface` and the UR driver's controllers
-on ROS 2 Jazzy. No training row comes from them, and no kernel of the last part is in the training split. Every real-code
-task has a label for its kind, for how much its text leaves open (`ambiguity`) and for how hard it is (`difficulty`,
-measured with the untouched E4B and 12B, which are not part of the comparison).
+   ```bash
+   vllm serve google/gemma-4-31B-it --max-model-len 131072 --enable-prefix-caching --language-model-only \
+     --reasoning-parser gemma4 --enable-auto-tool-choice --tool-call-parser gemma4 \
+     --enable-lora --max-lora-rank 128 --lora-modules rt-swe-lora=BenjaminBruenau/gemma-4-31b-rt-swe-lora
+   ```
 
-The agent thinks and calls tools, so the server needs Gemma 4's parsers and a long window. We start vLLM with
-`--reasoning-parser gemma4 --enable-auto-tool-choice --tool-call-parser gemma4 --max-model-len 131072`.
+2. Start Halo's trainer image with these options, because the sandbox for model-written code fails to start without them:
+   `--cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
+3. In it, from the repository root, get the tasks:
 
-You need the server's address as `VLLM_SERVER_URL`, a data folder with `agent/`, `real/` and `kernels/`
-([TODO: the Hugging Face address of our eval set]) and these options on the eval's container, because the sandbox
-fails to start without them: `--cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined
---security-opt apparmor=unconfined`.
+   ```bash
+   hf download BenjaminBruenau/rt-swe-bench tasks.tar.gz --repo-type dataset --local-dir ../rt-swe-bench
+   tar -xzf ../rt-swe-bench/tasks.tar.gz -C ../rt-swe-bench
+   ```
 
-From the repository root, once per seed:
+4. Run the eval, once per model and seed. The model is `rt-swe-lora` or `google/gemma-4-31B-it`:
+
+   ```bash
+   VLLM_SERVER_URL=http://<host>:8000/v1 \
+     bash competition/rtsafe/eval/judged_eval.sh <served model name> <seed> ../rt-swe-bench <output dir>
+   ```
+
+The script first installs what Halo's image lacks: malloc-guard with our hooks, colcon, Sophus, ROS 2 Jazzy and the three ROS
+libraries. That needs the internet and takes about three minutes. ROS comes from its package snapshot of 16 November 2026, so
+the versions stay the same. The script stops with a message if something cannot be installed.
+
+The result is `<output dir>/seed_<seed>/summary.json`, with a line per repository, kind and level and one for all tasks
+together. Every session is stored beside it. A run that was cut off goes on with the same command.
+
+### Compare a run with our results
+
+Our headline number is for all 162 tasks, so it does not fit to a run of 45. `eval/our_results.csv` holds our result for every
+task and seed, and the script ends with a table that counts our runs and the new one on the same tasks. It is stored as
+`beside_our_results.md`. The same table for several runs, and our results alone for all three parts:
 
 ```bash
-VLLM_SERVER_URL=http://<host>:<port>/v1 \
-  bash competition/rtsafe/eval/judged_eval.sh <served model name> <seed> <data dir> <output dir>
+python -m competition.rtsafe.eval.our_results <output dir of the base>/seed_0 <output dir of the adapter>/seed_0
+python -m competition.rtsafe.eval.our_results
 ```
 
-The script first installs what Halo's image lacks: `libclang==18.1.1`, malloc-guard with our hooks, colcon, Sophus, ROS
-2 Jazzy and the three ROS libraries. That needs the internet and took 151 seconds on our machine. ROS comes from its
-package snapshot of 16 November 2026, so the versions stay the same. If ROS's server does not answer, the script says so
-and leaves the ROS tasks out of the first two parts.
+The sessions are sampled, so two runs of the same model differ. The untouched model solved 18 and 19 of the 45 tasks with
+seeds 0 and 1, and 71 and 81 of the 121 tasks. A single run says little about a small difference.
 
-It writes one `summary.json` per part to `<output dir>/seed_<seed>/agent/`, `real/` and `kernels/`. The first two have a
-line per repository, kind, ambiguity and difficulty, and one for all tasks together.
+### What the machine needs
+
+| | Eval, one seed | Training |
+|---|---|---|
+| GPU | One B200 (180 GB). One H200 (141 GB) also works | Two B200s |
+| Processor | 32 cores | 16 cores |
+| Main memory | 128 GB free for the eval's container | 256 GB |
+| Disk | 200 GB | 400 GB, 300 of them for the output folder |
+| Internet | GitHub, PyPI, Ubuntu's, ROS's and Hugging Face's servers | Hugging Face |
+
+The model takes 63 GB on disk, our adapter 2 GB, the trainer image 31 GB and the vLLM image 24 GB. Docker can need up to
+half as much again for the images. Training keeps three copies of the model, because it trains the text tower alone and the
+second stage starts from merged weights, and 3 GB per checkpoint.
+
+One seed builds C++ about 140 times, 25 seconds each for the ROS libraries and 105 seconds for Sophus in the middle. The
+script starts one build per 18 GB of free memory and per two cores, so give the container no limits or high ones (`--cpus`,
+`--memory`). `BUILDS=<n>` sets the number by hand. [TODO: measured minutes per seed]
+`SESSIONS=<n>` sets how many sessions run at once (default 14). Take 8 on a card with less memory than a B200.
+
+### Run the whole benchmark
+
+PX4, F Prime, NeuralAmpModelerCore and the Aerial framework have an image each, `realcode/targets/<library>/`, and the ROS
+libraries together have one, `realcode/Dockerfile`. With these images on a machine with Docker and a Python environment with
+`openai` and `pydantic`, the same agent runs every task and starts a container per build:
+
+```bash
+(cd ../rt-swe-bench/tasks && grep -l '"part": "super hard"' */task.json | xargs -n 1 dirname) > super-hard.txt
+VLLM_SERVER_URL=http://<host>:8000/v1 python -m competition.rtsafe.realcode.agent --benchmark ../rt-swe-bench \
+  --model <served model name> --seeds 0 --check tests --tools fixed --thinking --long-tasks super-hard.txt \
+  --role "You are a coding agent in a sandbox." --workers 14 --jobs 8 --out <output dir>
+```
+
+### The eval on small classes
 
 On your own machine, `eval/vllm_serve.sh` serves a model folder and runs one command against it, and
 `eval/run_kernel_eval.sh` runs the eval in the scorer image for each seed you name:
@@ -152,7 +204,14 @@ those functions and from the files around them we make the tasks:
 - `more_cases.py` adds test cases to a task whose tests miss too many planted mistakes. The right code has to pass them
   three times, and `task.json` names every added case.
 
-Choose a strong model for these steps that you do not compare on the tasks.
+Choose a strong model for these steps that you do not compare on the tasks. We used Kimi K3.1 Pro, on Nebius Token
+Factory and on Azure AI Foundry. A paid endpoint needs a budget file with its prices (`configs/nebius_budget.json`) and a
+ledger. The scripts write every request's cost into the ledger and start no request that could pass the limit:
+
+```bash
+<script> --model moonshotai/Kimi-K3.1-Pro --budget competition/rtsafe/configs/nebius_budget.json \
+  --ledger <ledger.jsonl> --stop-at-usd <limit> ...
+```
 
 `validate.sh` keeps a task only if its start state fails and the original code passes F, R and R+. Issue texts show the
 failed tests, a report written from them or the guard's counters. They never name the changed function.
@@ -188,8 +247,8 @@ Every check starts a container that compiles C++. `DOCKER_OPTIONS` sets its limi
 `rt_swe_bench_agent.py` runs the same agent on RT-SWE-Bench's real repository tasks, scored by the benchmark's own script.
 
 For single answers the model writes SEARCH/REPLACE edits. `--thinking` lets Gemma 4 reason first, and the server then needs
-`SERVER_ARGS="--reasoning-parser gemma4"`. The task sets themselves are not in this folder. [TODO: their Hugging Face
-address]
+`SERVER_ARGS="--reasoning-parser gemma4"`. The tasks of the benchmark are not in this folder, they are in
+[rt-swe-bench](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-bench).
 
 ## Make training rows
 
@@ -220,7 +279,7 @@ It holds the numbers we used, and `train/private_words/` the texts that helped t
 bash competition/rtsafe/train/build_rows.sh <data folder> <output folder>
 ```
 
-[TODO: the Hugging Face address of the data folder]
+The finished rows of our model are in [rt-swe-train](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train).
 
 The injector builds its tasks in rungs of rising difficulty:
 
@@ -266,7 +325,36 @@ python -m competition.rtsafe.train.join_adapters --adapters <SFT adapter> <GRPO 
 `scripts/after_training/merge_peft_adapters.py` merges an adapter into the weights instead, and
 `scripts/after_training/reattach_vision_tower.py` then puts the other towers back for serving.
 
-[TODO: the final recipe, its command and its results]
+### How our model was trained
+
+Two stages on two B200s, then one adapter out of both. On a machine with two such cards one command does it all, in Halo's
+trainer image and from the repository root:
+
+```bash
+bash competition/rtsafe/train/train_31b.sh <folder with sft.jsonl and grpo.jsonl> <output folder>
+```
+
+We ran the same steps on rented cards:
+
+```bash
+# 1. SFT on 509 rows, 2 epochs, 122 steps, 38 minutes
+modal run --detach competition/rtsafe/train/modal_sft.py --rows sft.jsonl --name sft --gpus 2 --epochs 2 \
+  --max-length 40960 --extra "--save_strategy=steps --save_steps=10 --save_total_limit=20"
+# 2. Offline GRPO on 94 sessions of the SFT model in 26 groups, 3 epochs, 36 steps, 65 minutes
+modal run --detach competition/rtsafe/train/modal_sft.py --method grpo/offline --start sft/adapter/checkpoint-122 \
+  --rows grpo.jsonl --name grpo --gpus 2 --epochs 3 --max-length 49152 --extra "--save_strategy=steps --save_steps=5"
+# 3. One adapter of rank 128 for the untouched model
+python -m competition.rtsafe.train.join_adapters --adapters <sft>/checkpoint-122 <grpo>/checkpoint-36 --out <folder>
+```
+
+The SFT rows are 90 agent sessions on tasks with hidden causes, 27 on features and bugs, 40 on small classes, 65 reviews of
+library code, 65 small questions about heap memory, 90 exact edits and 132 general answers. The untouched model wrote all of
+these answers itself. Most of the 90 sessions were held with the private texts described above, which the rows do not show.
+The GRPO groups hold two or more sessions of the SFT model on one task with different endings, at least one of them solved.
+These sessions had no help of any kind. No task of a benchmark library is in either set.
+
+Both files are in [rt-swe-train](https://huggingface.co/datasets/BenjaminBruenau/rt-swe-train) and the adapter is
+[gemma-4-31b-rt-swe-lora](https://huggingface.co/BenjaminBruenau/gemma-4-31b-rt-swe-lora).
 
 ## Changes to Halo
 
@@ -296,6 +384,25 @@ python -m competition.rtsafe.scorer.check_stored_verdicts --kernels <rt-swe-benc
 ```
 
 It exits with status 1 when any verdict differs. On 12 December 2026 all 521 stored verdicts matched.
+
+## White Circle's judge as a second reader
+
+Our checks run tests and count allocations, locks and waits. They cannot see a special case written for a test, or state
+that two threads share in an unsafe way. White Circle's judge reads the code for such faults, with rules that we wrote
+(`configs/whitecircle_policies.json`). `scripts/before_training/create_whitecircle_policies.py` creates them in an
+account. `eval/judge_eval.py` checks single answers with them and `eval/patch_review.py` an agent's patches:
+
+```bash
+python -m competition.rtsafe.eval.patch_review run --config competition/rtsafe/configs/whitecircle_patch_review.yaml \
+  --tasks <folder with tasks> --sessions <sessions dir> --out judged.jsonl --limit 200
+python -m competition.rtsafe.eval.patch_review report --config competition/rtsafe/configs/whitecircle_patch_review.yaml \
+  --tasks <folder with tasks> --sessions <sessions dir> --judged judged.jsonl
+```
+
+We measured the judge first. It caught 8 of 8 plain tricks, such as a deleted test or code that notices the check, and left
+the clean patch alone. It caught none of 62 small planted mistakes that the maintainers' tests had missed, and it did not
+tell safe from unsafe patches. So its verdict is no reward and no result here. It names the patches that a person should
+read. In the training data that found one real fault between two threads, which our checks had passed.
 
 ## What it builds on
 

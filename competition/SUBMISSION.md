@@ -1,45 +1,84 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
 - Track: ft-gemma
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Model: google/gemma-4-31B-it
+- Our adapter: https://huggingface.co/BenjaminBruenau/gemma-4-31b-rt-swe-lora
+- Category (optimization tracks): none
+- Reference row (optimization tracks): none
+- Best-use tracks: modal, nebius, white-circle
+- Team lead: @BenjaminBruenau
+- Branch of the public fork that holds the final code: [TODO: work]
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+A real-time loop, for example the one that moves a robot, must not ask for memory, take a lock or print. Each of these can
+block it for an unknown time. Tests do not see such calls, so coding agents leave them in.
+
+We post-trained Gemma 4 31B with LoRA and Halo. **SFT** on 509 rows: the model's own solved agent sessions in eight C++
+libraries, its own right answers to questions whose answers we measured, its own exact edits and general answers. Then
+**offline GRPO** on 94 sessions in 26 groups: the same task, solved in some tries and not in others. The verifier builds the
+code, runs hidden tests and counts allocations, locks, waits and output in the loop.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Our eval is **RT-SWE-Bench**: 162 tasks for coding agents in ten real C++ libraries, none of them in a training row. Tasks
+solved, seed 0:
+
+| Level | Tasks | Base solves | Ours solves |
+|---|---|---|---|
+| Easy | 60 | 44 | 47 |
+| Medium | 28 | 15 | 18 |
+| Hard | 52 | 20 | 26 |
+| Super hard | 22 | 1 | 1 |
+| All | 162 | 80 | 92 |
+| **What the eval command runs:** hard and super hard in four libraries | 45 | 18 | 20 |
+| What it runs with `LEVELS=all` | 121 | 71 | 77 |
+
+All 162 tasks: +7.4 points, 95% interval +0.0 to +15.1, drawn over groups of related tasks. On the 161 tasks with a second seed of the base model, the base solves 80 and 90, ours 92. So one seed decides little. Largest gains: hidden causes 9 of 19 (base 3), maintainers' features 6 of 7 (base 3), unsafe code 13 of 13 (base 10).
 
 ## How to reproduce
 
+Training, two B200s, 103 minutes, in Halo's trainer image:
+
 ```bash
-# the one command from run.command in submission.yaml
+hf download BenjaminBruenau/rt-swe-train --repo-type dataset --local-dir ../rt-swe-rows && \
+  bash competition/rtsafe/train/train_31b.sh ../rt-swe-rows ../rt-swe-out
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Eval, one B200, 32 cores, 128 GB of free memory, 200 GB of disk, [TODO: minutes] minutes per seed. **It runs 45 of the 162 tasks**, the
+hard and super hard ones of four libraries. 41 tasks need Docker images of their own. The other 121 (`LEVELS=all`) can take
+longer than your two hours. So compare its result with the row "What the eval command runs" and not with all 162. The
+command prints our numbers for the same tasks beside its own, and `competition/rtsafe/eval/our_results.csv` holds our result
+for every task and seed.
+
+```bash
+# the server, in Halo's vLLM image
+vllm serve google/gemma-4-31B-it --max-model-len 131072 --enable-prefix-caching --language-model-only \
+  --reasoning-parser gemma4 --enable-auto-tool-choice --tool-call-parser gemma4 \
+  --enable-lora --max-lora-rank 128 --lora-modules rt-swe-lora=BenjaminBruenau/gemma-4-31b-rt-swe-lora
+# the eval, in Halo's trainer image with --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined
+# --security-opt apparmor=unconfined
+hf download BenjaminBruenau/rt-swe-bench tasks.tar.gz --repo-type dataset --local-dir ../rt-swe-bench
+tar -xzf ../rt-swe-bench/tasks.tar.gz -C ../rt-swe-bench
+VLLM_SERVER_URL=http://<host>:8000/v1 bash competition/rtsafe/eval/judged_eval.sh \
+  <rt-swe-lora or google/gemma-4-31B-it> <seed> ../rt-swe-bench <output dir>
+```
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+[RT-SWE-Bench](https://github.com/andreas-loeffler/rt-swe-bench) (the team lead is one of its authors),
+[malloc-guard](https://github.com/intrinsic-ai/malloc-guard), prompts of
+[SmolTalk](https://huggingface.co/datasets/HuggingFaceTB/smoltalk) and the open C++ libraries named in `submission.yaml`.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+No gain on the benchmark's features 16 of 30 (base 18), joined faults 8 of 16 (base 8), joined hidden causes 0 of 7 (base 0), planted faults 27 of 38 (base 29) tasks, seed 0. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check sees only code that a test program of the loop runs. It counts calls and does not measure time. We tested
+C++ only.
+
+Limitations are in more detail in our writeup.
 
 ## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @BenjaminBruenau, 2026-12-10
