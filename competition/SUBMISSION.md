@@ -24,19 +24,19 @@ code, runs hidden tests and counts allocations, locks, waits and output in the l
 ## Result
 
 Our eval is **RT-SWE-Bench**: 162 tasks for coding agents in ten real C++ libraries, none of them in a training row. Tasks
-solved, seeds 0 and 1:
+solved, seeds 0, 1 and 2:
 
 | Level | Tasks | Base solves | Ours solves |
 |---|---|---|---|
-| Easy | 60 | 44, 51 | 47, 46 |
-| Medium | 28 | 15, 16 | 18, 18 |
-| Hard | 52 | 20, 22 | 26, 22 |
-| Super hard | 22 | 1, 1 | 1, 1 |
-| All | 162 | 80, 90 | 92, 87 |
-| **What the eval command runs:** hard and super hard in four libraries | 45 | 18, 19 | 20, 21 |
-| What it runs with `LEVELS=all` | 121 | 71, 81 | 77, 78 |
+| Easy | 60 | 44, 51, 46 | 47, 46, 47 |
+| Medium | 28 | 15, 16, 19 | 18, 18, 18 |
+| Hard | 52 | 20, 22, 22 | 26, 22, 22 |
+| Super hard | 22 | 1, 1, 1 | 1, 1, 0 |
+| All | 162 | 80, 90, 88 | 92, 87, 87 |
+| **What the eval command runs:** hard and super hard in four libraries | 45 | 18, 19, 19 | 20, 21, 17 |
+| What it runs with `LEVELS=all` | 121 | 71, 81, 77 | 77, 78, 75 |
 
-All 162 tasks: +2.8 points, 95% interval -2.4 to +7.7, drawn over groups of related tasks. The interval includes zero, so this is no proven gain over all tasks. Largest gains: hidden causes 14 of 38 (base 8), maintainers' features 11 of 14 (base 6), maintainers' changes of 2026 6 of 38 (base 3).
+All 162 tasks: +1.6 points, 95% interval -2.6 to +5.7, drawn over groups of related tasks. The interval includes zero, so this is no proven gain over all tasks. The clearest gain is on hidden causes, what we trained for: 20 of 57 sessions, base 13. Most of it comes from seed 0 (by seed: ours 9, 5, 6, base 3, 5, 5).
 
 ## How to reproduce
 
@@ -74,8 +74,8 @@ VLLM_SERVER_URL=http://<host>:8000/v1 bash competition/rtsafe/eval/judged_eval.s
 
 ## Limits
 
-No gain on the benchmark's census 6 of 12 (base 6), features 33 of 60 (base 37), joined hidden causes 0 of 14 (base 0), planted faults 57 of 76 (base 61), real problems 12 of 14 (base 12) tasks, seeds 0 and 1. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check sees only code that a test program of the loop runs. It counts calls and does not measure time. We tested
-C++ only.
+No gain on the benchmark's features 51 of 90 (base 56), joined hidden causes 0 of 21 (base 0), maintainers' changes of 2026 6 of 57 (base 6), planted faults 85 of 114 (base 90) tasks, seeds 0, 1 and 2. One of its solved tasks with seed 0, its only super hard one, passes the hidden tests without the FFT that the task asks for. The check sees only code that a test program of the loop runs. It counts calls and does not measure time. We tested
+C++ only. The model learned only from its own work, so training tasks that it never solved could not teach it anything new.
 
 Limitations are in more detail in our writeup.
 

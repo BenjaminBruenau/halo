@@ -70,8 +70,9 @@ tests or what the guard counted.
 | `LEVELS=all` | 121 | Also the easy and medium tasks of these libraries. We estimate 90 minutes with 14 sessions at once on a B200, then the last long sessions. We did not time a full run, it can take longer than two hours |
 | Not in this command | 41 | Their libraries need Docker images of their own, see [Run the whole benchmark](#run-the-whole-benchmark) |
 
-1. Start the model in Halo's vLLM image. The agent thinks and calls tools, so the server needs Gemma 4's parsers and a long
-   window. Our adapter loads beside the untouched model, so one server is enough for both:
+1. Start the model in Halo's vLLM image (`public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1`). The agent thinks and calls
+   tools, so the server needs Gemma 4's parsers and a long window. Our adapter loads beside the untouched model, so one server
+   is enough for both:
 
    ```bash
    vllm serve google/gemma-4-31B-it --max-model-len 131072 --enable-prefix-caching --language-model-only \
@@ -79,7 +80,8 @@ tests or what the guard counted.
      --enable-lora --max-lora-rank 128 --lora-modules rt-swe-lora=BenjaminBruenau/gemma-4-31b-rt-swe-lora
    ```
 
-2. Start Halo's trainer image with these options, because the sandbox for model-written code fails to start without them:
+2. Start Halo's trainer image (`public.ecr.aws/whitecircle/halo:blackwell-1.3.1`) with these options, because the sandbox for
+   model-written code fails to start without them:
    `--cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined`.
 3. In it, from the repository root, get the tasks:
 
@@ -134,7 +136,8 @@ second stage starts from merged weights, and 3 GB per checkpoint.
 
 One seed builds C++ about 140 times, 25 seconds each for the ROS libraries and 105 seconds for Sophus in the middle. The
 script starts one build per 18 GB of free memory and per two cores, so give the container no limits or high ones (`--cpus`,
-`--memory`). `BUILDS=<n>` sets the number by hand. One seed took 72 minutes with one H200, 9 sessions and 8 builds at once.
+`--memory`). `BUILDS=<n>` sets the number by hand. One seed took 38 minutes with one B200, 32 cores and 128 GB, with no
+option set. It took 72 minutes with one H200, 9 sessions and 8 builds at once.
 `SESSIONS=<n>` sets how many sessions run at once (default 14). Take 8 on a card with less memory than a B200.
 
 ### Run the whole benchmark
